@@ -648,9 +648,24 @@ class ChannelStrip {
             els.faderThumb.addEventListener('pointercancel', stopDrag);
         }
 
-        // 3. Roda do Mouse (ajusta volume ao rolar sobre a área do fader)
+        // 3. Roda do Mouse (ajusta volume ao rolar sobre a área do fader ou card de macro)
         const isMacro = cfg.mode === 'macro' || (cfg.type && cfg.type.startsWith('macro'));
-        if (!cfg.isDisabled && !cfg.isLocked && !isMacro && els.faderArea) {
+        if (!cfg.isDisabled && !cfg.isLocked && isMacro && this.element) {
+            const isMacroMusician = cfg.mode === 'macro_musician' || cfg.type === 'macro_musician';
+            const isMacroAux = cfg.mode === 'macro_aux' || cfg.type === 'macro_aux';
+            const macroWheelStep = isMacroMusician ? 0.25 : (isMacroAux ? 0.10 : 0.05);
+            this.element.addEventListener('wheel', (e) => {
+                if (this.config.isDisabled || this.config.isLocked) return;
+                e.preventDefault();
+                e.stopPropagation();
+                const dir = e.deltaY < 0 ? 1 : -1;
+                const res = this._emitEvent('nudge', { direction: dir, step: macroWheelStep });
+                if (res !== false) {
+                    this._applyMacroDelta(dir, macroWheelStep);
+                }
+                this._emitEvent('wheel', { dir, step: macroWheelStep, deltaY: e.deltaY });
+            }, { passive: false });
+        } else if (!cfg.isDisabled && !cfg.isLocked && !isMacro && els.faderArea) {
             els.faderArea.addEventListener('wheel', (e) => {
                 e.preventDefault();
                 e.stopPropagation();
@@ -788,6 +803,7 @@ class ChannelStrip {
         if (zerarBtn) {
             zerarBtn.addEventListener('click', (e) => {
                 e.stopPropagation();
+                if (this.config.isDisabled || this.config.isLocked) return;
                 if (typeof window.confirmZeroSends === 'function') {
                     window.confirmZeroSends(this.config.chNumber);
                 }
@@ -1083,10 +1099,13 @@ class ChannelStrip {
         }
 
         const stepNudge = (stepVal) => {
+            if (this.config.isDisabled || this.config.isLocked) return;
             if (isMacro) {
-                // Em macros, acumula delta dB, atualiza o LED e agenda retorno para '--' após 5s
-                this._applyMacroDelta(direction, stepVal);
-                this._emitEvent('nudge', { direction, step: stepVal });
+                // Em macros, dispara o callback e acumula delta dB apenas se algum envio ativo mudou (res !== false)
+                const res = this._emitEvent('nudge', { direction, step: stepVal });
+                if (res !== false) {
+                    this._applyMacroDelta(direction, stepVal);
+                }
             } else if (typeof this.config.callbacks.nudge === 'function') {
                 this._emitEvent('nudge', { direction, step: stepVal });
             } else if (typeof this.config.callbacks.fader_change === 'function') {
@@ -1116,6 +1135,7 @@ class ChannelStrip {
                 if (e.cancelable) e.preventDefault();
                 e.stopPropagation();
             }
+            if (this.config.isDisabled || this.config.isLocked) return;
 
             const now = Date.now();
             if (now - lastTriggerTime < 80) return; // Anti-bounce / anti-duplo-toque
@@ -1161,6 +1181,21 @@ class ChannelStrip {
     }
 
     /**
+     * Reseta imediatamente o visor de Delta dB do Macro Fader para '--'
+     */
+    resetDelta() {
+        this.deltaDbVal = 0;
+        if (this.deltaResetTimer) {
+            clearTimeout(this.deltaResetTimer);
+            this.deltaResetTimer = null;
+        }
+        if (this.elements.deltaDisplay) {
+            this.elements.deltaDisplay.innerText = '--';
+            this.elements.deltaDisplay.classList.remove('macro-db-active');
+        }
+    }
+
+    /**
      * Aplica incremento/decremento de Delta dB acumulado no visor de Macro Fader e mantém por 5 segundos
      * @private
      */
@@ -1174,12 +1209,7 @@ class ChannelStrip {
 
         if (this.deltaResetTimer) clearTimeout(this.deltaResetTimer);
         this.deltaResetTimer = setTimeout(() => {
-            this.deltaDbVal = 0;
-            if (this.elements.deltaDisplay) {
-                this.elements.deltaDisplay.innerText = '--';
-                this.elements.deltaDisplay.classList.remove('macro-db-active');
-            }
-            this.deltaResetTimer = null;
+            this.resetDelta();
         }, 5000);
     }
 
@@ -1640,14 +1670,16 @@ class ChannelStrip {
      * @private
      */
     _emitEvent(eventName, payload) {
+        let result;
         if (typeof this.config.callbacks[eventName] === 'function') {
-            this.config.callbacks[eventName](payload, this);
+            result = this.config.callbacks[eventName](payload, this);
         }
         const customEvent = new CustomEvent(`strip:${eventName}`, {
             detail: Object.assign({ id: this.config.id, ch: this.config.evtCh }, payload),
             bubbles: true
         });
         if (this.element) this.element.dispatchEvent(customEvent);
+        return result;
     }
 
     /**
@@ -1668,8 +1700,12 @@ class ChannelStrip {
             clearTimeout(this.deltaResetTimer);
             this.deltaResetTimer = null;
         }
+        if (this.nudgeTimer) {
+            clearTimeout(this.nudgeTimer);
+            this.nudgeTimer = null;
+        }
         if (this.nudgeInterval) {
-            clearInterval(this.nudgeInterval);
+            clearTimeout(this.nudgeInterval);
             this.nudgeInterval = null;
         }
 

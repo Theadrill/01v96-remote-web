@@ -11,4 +11,16 @@
  * =========================================================================================
  */
 
-/* Placeholder - Regras de layout da tela de auxiliares */
+/* Slot lateral do card de Volume Geral (AUX GERAL / VOLUME GERAL) no Channel Setup */
+#miniFaderVolumeGeral,
+.aux-volume-geral-slot {
+    height: 100%;
+    display: flex;
+    align-items: stretch;
+    flex-shrink: 0;
+}
+
+#miniFaderVolumeGeral .channel-strip-wrapper {
+    height: 100% !important;
+    max-height: 100% !important;
+}

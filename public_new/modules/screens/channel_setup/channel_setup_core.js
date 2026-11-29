@@ -272,8 +272,12 @@ var ChannelSetupCore = (function () {
         if (typeof window.stopAuxVolumeGeralNudge === 'function') window.stopAuxVolumeGeralNudge();
 
         // O fader de AUX GERAL / VOLUME GERAL só pertence à visão de envios (aba AUX)
-        var vgSlot = document.getElementById('miniFaderVolumeGeral');
-        if (vgSlot) vgSlot.remove();
+        if (typeof AuxSendsView !== 'undefined' && typeof AuxSendsView.destroyVolumeGeral === 'function') {
+            AuxSendsView.destroyVolumeGeral();
+        } else {
+            var vgSlot = document.getElementById('miniFaderVolumeGeral');
+            if (vgSlot) vgSlot.remove();
+        }
 
         // Atualizar estado ativo dos botões de abas
         var tabBtns = document.querySelectorAll('.dock-tab, .ch-setup-tab-btn');
@@ -479,8 +483,12 @@ var ChannelSetupCore = (function () {
         var miniFader = document.getElementById('miniFaderContext');
         if (miniFader) miniFader.innerHTML = '';
 
-        var vgSlot = document.getElementById('miniFaderVolumeGeral');
-        if (vgSlot) vgSlot.remove();
+        if (typeof AuxSendsView !== 'undefined' && typeof AuxSendsView.destroyVolumeGeral === 'function') {
+            AuxSendsView.destroyVolumeGeral();
+        } else {
+            var vgSlot = document.getElementById('miniFaderVolumeGeral');
+            if (vgSlot) vgSlot.remove();
+        }
 
         // Rebuild meter cache for the main faders after modal close
         if (typeof resetFaderCache === 'function') resetFaderCache();

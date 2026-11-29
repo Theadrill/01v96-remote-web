@@ -51,97 +51,12 @@ Este plano consolida a autonomia e auto-resolução do componente `ChannelStrip`
 
 ---
 
-## 3. Próximo Passo: Etapa 3 — Migração do Volume Geral em `auxs_sends.js`
+## 3. ✅ Etapa 3: Migração do Volume Geral em `auxs_sends.js` (CONCLUÍDO)
 
-### 🎯 Objetivo:
-Substituir a injeção legada de HTML via string (`getMixVolumeGeralHtml()` e `getAuxVolumeGeralHtml()`) pelo componente oficial `new ChannelStrip(...)` com `mode: 'macro_aux'`, integrando reatividade, Big Nudges e botão [ZERAR].
-
-### 📍 Localização do Código Atual:
-Arquivo: `public_new/modules/screens/auxs_sends.js` (linhas ~266 a ~291):
-
-```javascript
-// Injeção do Volume Geral no Mini-Fader lateral se disponível
-if (ch >= 36 && ch <= 43 && typeof getMixVolumeGeralHtml === 'function') {
-    var container = document.getElementById('miniFaderContainer');
-    if (container) {
-        var oldMix = document.getElementById('miniFaderVolumeGeral');
-        if (oldMix) oldMix.remove();
-        var contextMix = document.getElementById('miniFaderContext');
-        var vgSlotMix = document.createElement('div');
-        vgSlotMix.id = 'miniFaderVolumeGeral';
-        vgSlotMix.style.cssText = 'height:100%; display:flex; align-items:stretch;';
-        vgSlotMix.innerHTML = getMixVolumeGeralHtml(); // <--- LEGADO A SER SUBSTITUÍDO
-        container.insertBefore(vgSlotMix, contextMix);
-    }
-} else if (ch <= 31 && typeof getAuxVolumeGeralHtml === 'function') {
-    var containerCh = document.getElementById('miniFaderContainer');
-    if (containerCh) {
-        var oldCh = document.getElementById('miniFaderVolumeGeral');
-        if (oldCh) oldCh.remove();
-        var contextCh = document.getElementById('miniFaderContext');
-        var vgSlotCh = document.createElement('div');
-        vgSlotCh.id = 'miniFaderVolumeGeral';
-        vgSlotCh.style.cssText = 'height:100%; display:flex; align-items:stretch;';
-        vgSlotCh.innerHTML = getAuxVolumeGeralHtml(); // <--- LEGADO A SER SUBSTITUÍDO
-        containerCh.insertBefore(vgSlotCh, contextCh);
-    }
-}
-```
-
-### 🛠️ Como o `ChannelStrip` já suporta `macro_aux`:
-A classe `ChannelStrip` (`public_new/modules/components/channel_strip.js`) **já possui estrutura nativa** para `mode: 'macro_aux'` e `type: 'macro_aux'`:
-1. **Layout Desktop (`_buildDesktopHTML`) e Mobile (`_buildMobileHTML`)**:
-   - Renderiza display de Delta dB: `<div class="macro-delta-display">${cfg.deltaDb || '--'}</div>`
-   - Renderiza botões de Big Nudge: `.btn-nudge-plus` e `.btn-nudge-minus`
-   - Renderiza botão de Reset: `.btn-zerar-sends` (desktop) e `.mobile-btn-zerar` (mobile) com texto `ZERAR`
-   - Aplica classe `.is-volume-geral` (largura otimizada de 70px)
-2. **Eventos Nativos do Componente**:
-   - Botão ZERAR dispara:
-     - Chama `window.confirmZeroSends(cfg.chNumber)` se existir, ou
-     - Emite evento `this._emitEvent('zerar_sends_click', { channel: this.config.chNumber })`
-   - Botões de Big Nudge disparam:
-     - `this._emitEvent('nudge', { direction: +1 / -1, step: ... })`
-
-### 📋 Tarefas para a Próxima Sessão / Agente:
-1. **No arquivo `public_new/modules/screens/auxs_sends.js`:**
-   - Instanciar `new ChannelStrip(...)` com:
-     ```javascript
-     var vgStrip = new ChannelStrip({
-         id: 'vg_' + ch,
-         evtCh: ch,
-         type: 'macro_aux',
-         mode: 'macro_aux',
-         chNumber: (ch >= 36 && ch <= 43) ? 'MIX' : 'AUX',
-         name: (ch >= 36 && ch <= 43) ? 'VOLUME GERAL' : 'AUX GERAL',
-         layout: layout,
-         hasResetBtn: true,
-         callbacks: {
-             nudge: function (data) {
-                 if (ch >= 36 && ch <= 43) {
-                     // Lógica de nudge do mix volume geral (+/- delta)
-                     nudgeMixVolumeGeral(ch - 35, data.direction);
-                 } else {
-                     // Lógica de nudge de todos os envios do canal (+/- delta)
-                     nudgeAuxVolumeGeral(ch, data.direction);
-                 }
-             },
-             zerar_sends_click: function () {
-                 if (ch >= 36 && ch <= 43) {
-                     showMixZeroConfirm(ch - 35);
-                 } else {
-                     showAuxZeroConfirm(ch);
-                 }
-             }
-         }
-     });
-     ```
-   - Inserir o elemento retornado por `vgStrip.render()` diretamente no slot do container (`#miniFaderContainer`).
-2. **Portar as funções de cálculo de delta/nudge para dentro de `public_new/modules/screens/auxs_sends.js` (ou módulo de serviço dedicado):**
-   - Consultar as implementações originais em `public/modules/volume_geral.js` (`nudgeAuxVolumeGeral`, `zeroAuxVolGeral`, `nudgeMixVolumeGeral`, `zeroMixVolGeral`).
-   - Integrar atualização em tempo real do display de delta dB chamando `vgStrip.setDeltaDb(deltaText)`.
-3. **Validar:**
-   - Tela de Channel Setup em um canal de entrada: aba [AUX] deve exibir o mini-fader contextual à direita e o fader de Volume Geral ao lado, operando nudges e zerar com modal de confirmação.
-   - Tela de Channel Setup em um MIX (36..43): deve exibir o Volume Geral do Mix correspondente.
+- [x] Substituída a injeção legada de HTML (`getMixVolumeGeralHtml()` e `getAuxVolumeGeralHtml()`) em `public_new/modules/screens/auxs_sends.js` pela instância modular `new ChannelStrip({ type: 'macro_aux', mode: 'macro_aux', ... })`.
+- [x] Portadas as operações de Big Nudge em grupo (`_nudgeChannelAuxSends` e `_nudgeMixAuxSends`) com visor de Delta dB reativo (reset automático após 5s, sem delta fantasma quando todos os envios estão zerados) e suporte à roda do mouse nos cards de macro.
+- [x] Integrado o botão `ZERAR` (`zerar_sends_click`) com modal de confirmação (`ConfirmModal.show`) tanto para canais individuais (`CH 1..32`) quanto para barramentos `MIX 1..8`, além de bloqueio automático quando o Mix está em modo `FIXED`.
+- [x] Garantida limpeza completa da instância (`AuxSendsView.destroyVolumeGeral()`) ao alternar abas ou fechar o modal em `channel_setup_core.js`.
 
 ---
 

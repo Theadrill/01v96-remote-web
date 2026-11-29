@@ -19,6 +19,204 @@ var AuxSendsView = (function () {
 
     var _strips = {};
     var _activeChannel = null;
+    var _vgStrip = null;
+
+    /**
+     * Destrói a instância ativa de Volume Geral (macro_aux) e remove seu slot do DOM
+     */
+    function destroyVolumeGeral() {
+        if (_vgStrip && typeof _vgStrip.destroy === 'function') {
+            _vgStrip.destroy();
+        }
+        _vgStrip = null;
+        var oldSlot = document.getElementById('miniFaderVolumeGeral');
+        if (oldSlot) oldSlot.remove();
+    }
+
+    /**
+     * Ajusta em conjunto todos os 8 envios auxiliares ativos (> 0) de um canal (0..31)
+     * @returns {boolean} true se pelo menos um envio foi alterado
+     */
+    function _nudgeChannelAuxSends(ch, dir, stepDb) {
+        if (ch === null || ch === undefined || ch < 0 || ch > 31) return false;
+        var s = typeof getChannelStateById === 'function' ? getChannelStateById(ch) : null;
+        if (!s) return false;
+
+        var anyChanged = false;
+        var step = stepDb || 0.10;
+
+        for (var auxIdx = 1; auxIdx <= 8; auxIdx++) {
+            var currentVal = s['aux' + auxIdx] || 0;
+            if (currentVal <= 0) continue;
+
+            var nRaw = typeof getSteppedRaw === 'function'
+                ? getSteppedRaw(currentVal, dir, step, false)
+                : Math.max(0, Math.min(1023, currentVal + (dir > 0 ? 1 : -1)));
+
+            if (nRaw < 0) nRaw = 0;
+            if (nRaw > 1023) nRaw = 1023;
+            if (nRaw === currentVal) continue;
+
+            anyChanged = true;
+            s['aux' + auxIdx] = nRaw;
+            updateAuxFromSocket(ch, 'kInputAUX/kAUX' + auxIdx + 'Level', nRaw);
+
+            if (typeof appReady !== 'undefined' && appReady && typeof socket !== 'undefined') {
+                socket.emit('control', { type: 'kInputAUX/kAUX' + auxIdx + 'Level', channel: ch, value: nRaw });
+            }
+        }
+
+        return anyChanged;
+    }
+
+    /**
+     * Ajusta em conjunto os envios ativos (> 0) dos 32 canais para um Mix específico (mixNum: 1..8)
+     * @returns {boolean} true se pelo menos um envio foi alterado
+     */
+    function _nudgeMixAuxSends(mixNum, dir, stepDb) {
+        if (mixNum < 1 || mixNum > 8) return false;
+        if (getMixBusMode(mixNum - 1) === 1) return false; // MIX em modo FIXED
+
+        var anyChanged = false;
+        var step = stepDb || 0.10;
+
+        for (var i = 0; i < 32; i++) {
+            var s = typeof getChannelStateById === 'function' ? getChannelStateById(i) : null;
+            if (!s) continue;
+
+            var currentVal = s['aux' + mixNum] || 0;
+            if (currentVal <= 0) continue;
+
+            var nRaw = typeof getSteppedRaw === 'function'
+                ? getSteppedRaw(currentVal, dir, step, false)
+                : Math.max(0, Math.min(1023, currentVal + (dir > 0 ? 1 : -1)));
+
+            if (nRaw < 0) nRaw = 0;
+            if (nRaw > 1023) nRaw = 1023;
+            if (nRaw === currentVal) continue;
+
+            anyChanged = true;
+            s['aux' + mixNum] = nRaw;
+            updateAuxFromSocket(i, 'kInputAUX/kAUX' + mixNum + 'Level', nRaw);
+
+            if (typeof appReady !== 'undefined' && appReady && typeof socket !== 'undefined') {
+                socket.emit('control', { type: 'kInputAUX/kAUX' + mixNum + 'Level', channel: i, value: nRaw });
+            }
+        }
+
+        return anyChanged;
+    }
+
+    /**
+     * Zera todos os 8 envios auxiliares de um canal (0..31)
+     */
+    function _zeroChannelAuxSends(ch) {
+        if (ch === null || ch === undefined || ch < 0 || ch > 31) return;
+        var s = typeof getChannelStateById === 'function' ? getChannelStateById(ch) : null;
+        if (!s) return;
+
+        for (var auxIdx = 1; auxIdx <= 8; auxIdx++) {
+            var currentVal = s['aux' + auxIdx] || 0;
+            if (currentVal <= 0) continue;
+
+            s['aux' + auxIdx] = 0;
+            updateAuxFromSocket(ch, 'kInputAUX/kAUX' + auxIdx + 'Level', 0);
+
+            if (typeof appReady !== 'undefined' && appReady && typeof socket !== 'undefined') {
+                socket.emit('control', { type: 'kInputAUX/kAUX' + auxIdx + 'Level', channel: ch, value: 0 });
+            }
+        }
+
+        if (_vgStrip && typeof _vgStrip.resetDelta === 'function') {
+            _vgStrip.resetDelta();
+        }
+    }
+
+    /**
+     * Zera o envio de todos os 32 canais para um Mix específico (mixNum: 1..8)
+     */
+    function _zeroMixAuxSends(mixNum) {
+        if (mixNum < 1 || mixNum > 8) return;
+
+        for (var i = 0; i < 32; i++) {
+            var s = typeof getChannelStateById === 'function' ? getChannelStateById(i) : null;
+            if (!s) continue;
+
+            var currentVal = s['aux' + mixNum] || 0;
+            if (currentVal <= 0) continue;
+
+            s['aux' + mixNum] = 0;
+            updateAuxFromSocket(i, 'kInputAUX/kAUX' + mixNum + 'Level', 0);
+
+            if (typeof appReady !== 'undefined' && appReady && typeof socket !== 'undefined') {
+                socket.emit('control', { type: 'kInputAUX/kAUX' + mixNum + 'Level', channel: i, value: 0 });
+            }
+        }
+
+        if (_vgStrip && typeof _vgStrip.resetDelta === 'function') {
+            _vgStrip.resetDelta();
+        }
+    }
+
+    /**
+     * Exibe modal de confirmação antes de zerar os 8 envios auxiliares do canal
+     */
+    async function _confirmZeroChannelAuxSends(ch) {
+        if (ch === null || ch === undefined || ch < 0 || ch > 31) return;
+        var s = typeof getChannelStateById === 'function' ? getChannelStateById(ch) : null;
+        var chTitle = (s && s.paired) ? ('CH ' + (ch + 1) + ' + ' + (ch + 2)) : ('CH ' + (ch + 1));
+        var chCustom = (typeof ChannelStrip !== 'undefined' && typeof ChannelStrip.resolveName === 'function')
+            ? ChannelStrip.resolveName(ch, 'input', '')
+            : '';
+        var label = chCustom && chCustom !== chTitle ? (chTitle + ' (' + chCustom + ')') : chTitle;
+
+        if (typeof ConfirmModal !== 'undefined' && typeof ConfirmModal.show === 'function') {
+            var confirmed = await ConfirmModal.show({
+                title: 'CONFIRMAR ZERAR',
+                message: 'Deseja zerar <b>TODOS</b> os 8 envios auxiliares de <strong style="color:#ff5252;">' + label + '</strong>?',
+                type: 'danger',
+                confirmText: 'ZERAR',
+                cancelText: 'CANCELAR'
+            });
+            if (confirmed) {
+                _zeroChannelAuxSends(ch);
+            }
+        } else {
+            _zeroChannelAuxSends(ch);
+        }
+    }
+
+    /**
+     * Exibe modal de confirmação antes de zerar o envio dos 32 canais para o Mix ativo
+     */
+    async function _confirmZeroMixAuxSends(ch) {
+        if (ch === null || ch === undefined || ch < 36 || ch > 43) return;
+        var mixNum = ch - 35;
+        var mixName = 'MIX ' + mixNum;
+        if (typeof ChannelStrip !== 'undefined' && typeof ChannelStrip.resolveName === 'function') {
+            var resolved = ChannelStrip.resolveName(ch, 'mix', mixName);
+            if (resolved && resolved !== mixName) {
+                mixName = 'MIX ' + mixNum + ' (' + resolved + ')';
+            }
+        } else if (window.resolvedNames && window.resolvedNames[ch] && window.resolvedNames[ch].name) {
+            mixName = window.resolvedNames[ch].name;
+        }
+
+        if (typeof ConfirmModal !== 'undefined' && typeof ConfirmModal.show === 'function') {
+            var confirmed = await ConfirmModal.show({
+                title: 'CONFIRMAR ZERAR',
+                message: 'Deseja zerar o envio de <b>TODOS</b> os 32 canais para <strong style="color:#ff5252;">' + mixName + '</strong>?',
+                type: 'danger',
+                confirmText: 'ZERAR',
+                cancelText: 'CANCELAR'
+            });
+            if (confirmed) {
+                _zeroMixAuxSends(mixNum);
+            }
+        } else {
+            _zeroMixAuxSends(mixNum);
+        }
+    }
 
     /**
      * Obtém o texto formatado do patch para o canal/aux
@@ -72,6 +270,7 @@ var AuxSendsView = (function () {
 
         _activeChannel = ch;
         _strips = {};
+        destroyVolumeGeral();
 
         // 01V96: Buses (44-51) e Master (52) não possuem envios auxiliares
         if (ch >= 44) {
@@ -263,30 +462,49 @@ var AuxSendsView = (function () {
             window.updateDesktopPatchBadges();
         }
 
-        // Injeção do Volume Geral no Mini-Fader lateral se disponível
-        if (ch >= 36 && ch <= 43 && typeof getMixVolumeGeralHtml === 'function') {
-            var container = document.getElementById('miniFaderContainer');
-            if (container) {
-                var oldMix = document.getElementById('miniFaderVolumeGeral');
-                if (oldMix) oldMix.remove();
-                var contextMix = document.getElementById('miniFaderContext');
-                var vgSlotMix = document.createElement('div');
-                vgSlotMix.id = 'miniFaderVolumeGeral';
-                vgSlotMix.style.cssText = 'height:100%; display:flex; align-items:stretch;';
-                vgSlotMix.innerHTML = getMixVolumeGeralHtml();
-                container.insertBefore(vgSlotMix, contextMix);
-            }
-        } else if (ch <= 31 && typeof getAuxVolumeGeralHtml === 'function') {
-            var containerCh = document.getElementById('miniFaderContainer');
-            if (containerCh) {
-                var oldCh = document.getElementById('miniFaderVolumeGeral');
-                if (oldCh) oldCh.remove();
-                var contextCh = document.getElementById('miniFaderContext');
-                var vgSlotCh = document.createElement('div');
-                vgSlotCh.id = 'miniFaderVolumeGeral';
-                vgSlotCh.style.cssText = 'height:100%; display:flex; align-items:stretch;';
-                vgSlotCh.innerHTML = getAuxVolumeGeralHtml();
-                containerCh.insertBefore(vgSlotCh, contextCh);
+        // Renderiza o card compacto de Volume Geral (macro_aux) no painel lateral à direita
+        if ((ch >= 0 && ch <= 31) || (ch >= 36 && ch <= 43)) {
+            var miniContainer = document.getElementById('miniFaderContainer');
+            if (miniContainer && typeof ChannelStrip === 'function') {
+                var isMixVg = (ch >= 36 && ch <= 43);
+                var isVgDisabled = isMixVg ? (getMixBusMode(ch - 36) === 1) : false;
+                var vgSlot = document.createElement('div');
+                vgSlot.id = 'miniFaderVolumeGeral';
+                vgSlot.className = 'aux-volume-geral-slot';
+
+                _vgStrip = new ChannelStrip({
+                    id: 'vg_' + ch,
+                    evtCh: ch,
+                    type: 'macro_aux',
+                    mode: 'macro_aux',
+                    chNumber: isMixVg ? 'MIX' : 'AUX',
+                    name: isMixVg ? 'VOLUME GERAL' : 'AUX GERAL',
+                    colorBand: 'macro_silver',
+                    layout: layout,
+                    hasResetBtn: true,
+                    isDisabled: isVgDisabled,
+                    callbacks: {
+                        nudge: function (data) {
+                            var dir = data.direction || (data.dir === 'plus' ? 1 : -1);
+                            var step = data.step || 0.10;
+                            if (isMixVg) {
+                                return _nudgeMixAuxSends(ch - 35, dir, step);
+                            }
+                            return _nudgeChannelAuxSends(ch, dir, step);
+                        },
+                        zerar_sends_click: function () {
+                            if (isMixVg) {
+                                _confirmZeroMixAuxSends(ch);
+                            } else {
+                                _confirmZeroChannelAuxSends(ch);
+                            }
+                        }
+                    }
+                });
+
+                vgSlot.appendChild(_vgStrip.render());
+                var contextSlot = document.getElementById('miniFaderContext');
+                miniContainer.insertBefore(vgSlot, contextSlot);
             }
         }
 
@@ -366,7 +584,8 @@ var AuxSendsView = (function () {
     return {
         render: render,
         updateAuxFromSocket: updateAuxFromSocket,
-        updateName: updateName
+        updateName: updateName,
+        destroyVolumeGeral: destroyVolumeGeral
     };
 })();
 
