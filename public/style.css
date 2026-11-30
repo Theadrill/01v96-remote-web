@@ -1156,7 +1156,7 @@ html.legacy-ios .fader-card input[type=range]::-moz-range-thumb {
 
 .dock-outs {
     background: #28a745;
-    color: #000;
+    color: white;
     border: 1px solid #34ce57;
     transition: 0.3s;
 }
@@ -1555,7 +1555,7 @@ body.layout-desktop .dock-btn {
 body.layout-desktop .dock-outs {
     background: #28a745 !important;
     border-color: #34ce57 !important;
-    color: #000 !important;
+    color: white !important;
 }
 
 body.layout-desktop .dock-outs.active-tab {

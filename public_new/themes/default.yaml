@@ -350,4 +350,4 @@ channel_setup:
   mobile_mini_fader_width: 118px
 # Sidebar — cores dos botões da barra lateral
 sidebar:
-  outs_btn_color: '#000000'
+  outs_btn_color: '#ffffff'
