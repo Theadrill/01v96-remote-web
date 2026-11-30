@@ -149,7 +149,7 @@ O usuário utiliza o **Steam Deck com Windows 11**, escala do Windows em **100%*
    - **Touch presente:** `navigator.maxTouchPoints > 0` (no Deck: `10`) e/ou `matchMedia('(any-pointer: coarse)').matches` (`true`). Isso separa handhelds de monitores/notebooks antigos `1280×800` sem touch.
    - **Não é celular/tablet móvel:** excluir `iphone|ipad|ipod|android` (celulares em landscape também têm `screen.width` bem abaixo de `1100px`).
    - **Reforço opcional para SteamOS Gaming Mode:** `/steam|valve/i.test(navigator.userAgent)`.
-   - **Garantia absoluta:** seletor manual no modal de Configurações (`Automático / Ligado / Desligado`, salvo em `localStorage`), cobrindo também casos como ROG Ally em 1920×1080 com escala 100%.
+   - **Seleção manual unificada (3º botão de layout):** botão **HANDHELD (Steam Deck / ROG Ally)** ao lado de `MOBILE` e `DESKTOP` no modal de Configurações (`mixer_layout = 'mobile' | 'handheld' | 'desktop'` no `localStorage`). No primeiro acesso (sem valor salvo), a detecção automática escolhe `'handheld'` se detectar o aparelho; se o usuário clicar manualmente em um dos 3 botões, a escolha dele fica salva (cobrindo também casos como ROG Ally em 1920×1080 com escala 100%).
 4. **Causa exata da ilegibilidade atual:**
    - Com `.sidebar` em `115px`, o `.dock-btn` fica com apenas **`84px`** de largura total (~`72px` úteis para texto) e **`11px`** de fonte (`font-weight: 900`).
    - `#scene-info` fica em **`10px`** (`11px` de altura) numa tela de 7" (~204–215 PPI).
@@ -209,18 +209,20 @@ Dentro de `public_new/style.css`, o grupo **`sidebar / dock / macros`** concentr
    - Celular em pé (`375×667`, `is-portrait`)
    - Modo músico (`.sidebar-musician`)
 
-### Passo 3 — Detecção de Handheld (`body.is-handheld`) + Seletor Manual
-1. Criar função pura e testável de detecção (ex: em `public_new/modules/components/sidebar.js` ou módulo dedicado `public_new/modules/core/handheld_detect.js`):
-   - Lê preferência manual em `localStorage.getItem('mixer_handheld_mode')` (`'auto' | 'on' | 'off'`, default `'auto'`), aceitando também override temporário via query `?handheld=on|off`.
-   - Em `'auto'`, retorna `true` quando:
-     - Não está em `layout-desktop` e está em landscape (`window.innerWidth > window.innerHeight`)
-     - Não é dispositivo mobile tradicional (`!/iphone|ipad|ipod|android/i.test(navigator.userAgent)`)
-     - E atende um dos critérios:
+### Passo 3 — Modo de Layout `handheld` (`body.is-handheld`) + 3º Botão no Config
+1. Integrar `'handheld'` diretamente no `layoutMode` / `mixer_layout` (`'mobile' | 'handheld' | 'desktop'`) sem criar nova categoria no menu:
+   - **Primeiro acesso (quando `localStorage.getItem('mixer_layout')` não existe):** executa função pura `isDetectedHandheld()` para decidir o padrão inicial:
+     - Retorna `true` quando está em landscape (`window.innerWidth > window.innerHeight`), não é dispositivo mobile tradicional (`!/iphone|ipad|ipod|android/i.test(navigator.userAgent)`), e atende um dos critérios:
        - **Handheld Windows/Linux/Switch por geometria + touch:** `screen.width >= 1100 && screen.width <= 1400 && screen.height >= 650 && screen.height <= 900 && (navigator.maxTouchPoints > 0 || matchMedia('(any-pointer: coarse)').matches)`
        - **SteamOS Gaming Mode (reforço):** `/steam|valve/i.test(navigator.userAgent)`
-   - Aplica/remove `body.classList.toggle('is-handheld', active)` no boot, em `resize`, `orientationchange` e ao trocar o seletor manual.
-   - Chama `syncModalOffsetToSidebar()` e `updateDockScrollIndicators()` após atualizar a classe.
-2. Adicionar seletor **Modo Handheld (`Auto / Ligado / Desligado`)** no modal de Configurações (`public_new/index.html` + handler em `sidebar.js`), seguindo exatamente o padrão visual dos botões de layout existentes (`btnLayoutMobile` / `btnLayoutDesktop`).
+     - Se `true`, inicia em `'handheld'`; caso contrário, inicia em `'mobile'`.
+   - **Comportamento dos 3 modos (em `setLayoutMode(mode)` e no boot em `globals.js`):**
+     - `'mobile'` → remove `layout-desktop` e `is-handheld`
+     - `'handheld'` → remove `layout-desktop` e adiciona `is-handheld` (herda 100% do modo mobile + aplica os ajustes de handheld atuais e futuros; em modo músico nunca ativa `is-handheld`)
+     - `'desktop'` → adiciona `layout-desktop` e remove `is-handheld`
+   - Aceitar também override temporário via query `?handheld=on|off` para testes rápidos.
+   - Chamar `syncModalOffsetToSidebar()` e `updateDockScrollIndicators()` sempre que o modo mudar ou em `resize` / `orientationchange`.
+2. Adicionar o 3º botão **HANDHELD** (ex: `HANDHELD (DECK/ALLY)` ou `HANDHELD` com subtítulo `Steam Deck / ROG Ally`) ao lado de `btnLayoutMobile` e `btnLayoutDesktop` em `public_new/index.html`, atualizando `updateLayoutButtons()` em `sidebar.js` para destacar o botão ativo.
 
 ### Passo 4 — Integração com Temas YAML (`sidebar_handheld:`) em `public_new`
 1. Em `public_new/themes/default.yaml`, adicionar a seção `sidebar_handheld:`:
@@ -269,6 +271,7 @@ Dentro de `public_new/style.css`, o grupo **`sidebar / dock / macros`** concentr
 | `public_new/style.css` | Review/limpeza de `!important` da sidebar + tokens CSS + bloco `body.is-handheld` |
 | `public_new/themes/default.yaml` | Nova seção `sidebar_handheld:` |
 | `public_new/modules/services/theme-engine.js` | Mapeamento de `theme.sidebar_handheld` → `--hh-*` |
-| `public_new/modules/components/sidebar.js` | Detecção `is-handheld`, seletor manual e chamada de `syncModalOffsetToSidebar()` |
-| `public_new/index.html` | Controle `Auto / Ligado / Desligado` no modal de Configurações |
+| `public_new/modules/core/globals.js` | Inicialização de `layoutMode` (`'mobile' | 'handheld' | 'desktop'`) com detecção automática no primeiro acesso |
+| `public_new/modules/components/sidebar.js` | `setLayoutMode('handheld')`, `updateLayoutButtons()` (3 botões) e chamada de `syncModalOffsetToSidebar()` |
+| `public_new/index.html` | 3º botão **HANDHELD (Steam Deck / ROG Ally)** junto com `MOBILE` e `DESKTOP` no modal de Configurações |
 | `public_new/modules/core/device_diag.js` | Já implementado (ativo apenas em `?diag=1`) |
