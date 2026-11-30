@@ -279,6 +279,7 @@ impl ConnectionManager {
 
         let handle = tokio::spawn(async move {
             let mut interval = tokio::time::interval(std::time::Duration::from_millis(interval_ms));
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             loop {
                 interval.tick().await;
 
@@ -304,8 +305,10 @@ impl ConnectionManager {
                     }
                 }
 
-                let synced = this.sync_manager.is_ready();
-                if !synced {
+                if !this.sync_manager.is_ready()
+                    || this.sync_manager.is_syncing()
+                    || !this.scheduler.is_q2_empty().await
+                {
                     continue;
                 }
 
@@ -315,10 +318,7 @@ impl ConnectionManager {
                 this.scheduler
                     .enqueue(vec![240, 67, 48, 62, 127, 33, 0, 0, 0, 0, 32, 247], 2)
                     .await;
-                this.scheduler
-                    .enqueue(vec![240, 67, 48, 62, 127, 33, 0, 0, 0, 0, 32, 247], 2)
-                    .await;
-                // Removed 127, 32
+                // Removed 127, 32 (and duplicate 127, 33)
                 this.scheduler
                     .enqueue(vec![240, 67, 48, 62, 26, 33, 0, 0, 0, 0, 32, 247], 2)
                     .await;

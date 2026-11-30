@@ -1,11 +1,17 @@
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::Mutex;
+use tokio::time::MissedTickBehavior;
+
+/// Limite rígido da fila de telemetria (meters, prioridade 2) para impedir
+/// crescimento ilimitado de memória quando o produtor é mais rápido que o tick.
+const MAX_Q2_LEN: usize = 16;
 
 pub struct SchedulerState {
-    pub q0: Vec<Vec<u8>>,
-    pub q1: Vec<Vec<u8>>,
-    pub q2: Vec<Vec<u8>>,
+    pub q0: VecDeque<Vec<u8>>,
+    pub q1: VecDeque<Vec<u8>>,
+    pub q2: VecDeque<Vec<u8>>,
     pub is_running: bool,
     pub total_processed: usize,
     pub tick_ms: u64,
@@ -14,9 +20,9 @@ pub struct SchedulerState {
 impl SchedulerState {
     pub fn new(tick_ms: u64) -> Self {
         Self {
-            q0: Vec::new(),
-            q1: Vec::new(),
-            q2: Vec::new(),
+            q0: VecDeque::new(),
+            q1: VecDeque::new(),
+            q2: VecDeque::new(),
             is_running: false,
             total_processed: 0,
             tick_ms,
@@ -27,6 +33,7 @@ impl SchedulerState {
 pub struct MidiScheduler {
     pub state: Arc<Mutex<SchedulerState>>,
     output: super::MidiOutput,
+    #[allow(dead_code)]
     sync_counter: Arc<super::SyncCounter>,
 }
 
@@ -60,14 +67,14 @@ impl MidiScheduler {
                         state.q0[idx] = bytes;
                         continue;
                     }
-                    state.q0.push(bytes);
+                    state.q0.push_back(bytes);
                 }
             }
             1 => {
                 state.q1.extend(items);
             }
-            2 if state.q0.is_empty() && state.q1.is_empty() => {
-                state.q2.extend(items);
+            2 if state.q0.is_empty() && state.q1.is_empty() && state.q2.is_empty() => {
+                state.q2.extend(items.into_iter().take(MAX_Q2_LEN));
             }
             _ => {}
         }
@@ -89,22 +96,27 @@ impl MidiScheduler {
                     state.q0[idx] = bytes;
                     return true;
                 }
-                state.q0.push(bytes);
+                state.q0.push_back(bytes);
                 true
             }
             1 => {
-                state.q1.push(bytes);
+                state.q1.push_back(bytes);
                 true
             }
             2 => {
-                if !state.q0.is_empty() || !state.q1.is_empty() {
+                if !state.q0.is_empty() || !state.q1.is_empty() || state.q2.len() >= MAX_Q2_LEN {
                     return false;
                 }
-                state.q2.push(bytes);
+                state.q2.push_back(bytes);
                 true
             }
             _ => false,
         }
+    }
+
+    pub async fn is_q2_empty(&self) -> bool {
+        let state = self.state.lock().await;
+        state.q2.is_empty()
     }
 
     fn extract_address(bytes: &[u8]) -> Option<String> {
@@ -132,10 +144,12 @@ impl MidiScheduler {
 
         let state_clone = Arc::clone(&self.state);
         let output = self.output.clone();
-        let sync_counter = Arc::clone(&self.sync_counter);
 
         tokio::spawn(async move {
             let mut interval = tokio::time::interval(Duration::from_millis(tick_ms));
+            // Garante intervalo real mínimo de `tick_ms` entre pacotes consecutivos,
+            // impedindo rajadas (Burst) após atrasos de CPU/I/O ou longo uptime.
+            interval.set_missed_tick_behavior(MissedTickBehavior::Delay);
 
             loop {
                 interval.tick().await;
@@ -144,21 +158,18 @@ impl MidiScheduler {
                     break;
                 }
 
-                let packet = if !state.q0.is_empty() {
-                    Some(state.q0.remove(0))
-                } else if !state.q1.is_empty() {
-                    Some(state.q1.remove(0))
-                } else if !state.q2.is_empty() {
-                    Some(state.q2.remove(0))
+                let packet = if let Some(p) = state.q0.pop_front() {
+                    Some(p)
+                } else if let Some(p) = state.q1.pop_front() {
+                    Some(p)
                 } else {
-                    None
+                    state.q2.pop_front()
                 };
 
                 if let Some(p) = packet {
                     drop(state);
-                    if p.len() >= 3 && p[0] == 0xF0 && p[1] == 0x43 && p[2] == 0x10 {
-                        sync_counter.begin_sync();
-                    }
+                    // A Yamaha 01V96 não ecoa Parameter Changes (0x10) via USB-MIDI;
+                    // não incrementar sync_counter evita descartar respostas legítimas no RX.
                     output.send(&p).await;
                     let mut st = state_clone.lock().await;
                     st.total_processed += 1;
@@ -212,5 +223,66 @@ mod tests {
             let mut st = scheduler.state.lock().await;
             st.is_running = false;
         }
+    }
+
+    #[tokio::test]
+    async fn test_q2_respects_max_capacity() {
+        let engine = Arc::new(Mutex::new(super::super::MidiEngine::new()));
+        let output = super::super::MidiOutput::Local(engine);
+        let sync_counter = Arc::new(super::super::SyncCounter::new());
+        let scheduler = MidiScheduler::new(10, output, sync_counter);
+
+        for i in 0..100u8 {
+            scheduler.enqueue(vec![0xF0, i, 0xF7], 2).await;
+        }
+
+        let st = scheduler.state.lock().await;
+        assert_eq!(st.q2.len(), MAX_Q2_LEN);
+    }
+
+    #[tokio::test]
+    async fn test_scheduler_delay_prevents_burst_after_stall() {
+        let engine = Arc::new(Mutex::new(super::super::MidiEngine::new()));
+        let output = super::super::MidiOutput::Local(engine);
+        let sync_counter = Arc::new(super::super::SyncCounter::new());
+        let scheduler = MidiScheduler::new(10, output, sync_counter.clone());
+
+        scheduler.start().await;
+
+        // Simula contenção de lock por 200ms (20 ticks atrasados)
+        {
+            let _guard = scheduler.state.lock().await;
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+
+        // Enfileira 10 pacotes em q1 e mede o tempo mínimo de drenagem
+        let batch: Vec<Vec<u8>> = (0..10u8)
+            .map(|i| vec![0xF0, 0x43, 0x10, 0x3E, i, 0xF7])
+            .collect();
+        let start = std::time::Instant::now();
+        scheduler.enqueue_batch(batch, 1).await;
+
+        loop {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            let st = scheduler.state.lock().await;
+            if st.q1.is_empty() {
+                break;
+            }
+        }
+        let elapsed = start.elapsed();
+
+        {
+            let mut st = scheduler.state.lock().await;
+            st.is_running = false;
+        }
+
+        // Em modo Burst, 10 pacotes sairiam em < 5ms; em modo Delay, levam >= 80ms
+        assert!(
+            elapsed >= Duration::from_millis(70),
+            "Scheduler drenou rápido demais ({:?}), indicando Burst indevido",
+            elapsed
+        );
+        // Envios 0x10 não devem mais incrementar sync_counter
+        assert!(!sync_counter.should_ignore());
     }
 }

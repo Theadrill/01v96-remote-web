@@ -11,6 +11,7 @@ impl SyncCounter {
         }
     }
 
+    #[allow(dead_code)]
     pub fn begin_sync(&self) {
         self.counter.fetch_add(1, Ordering::SeqCst);
     }

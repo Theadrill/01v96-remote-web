@@ -631,6 +631,7 @@ pub fn register_handlers(
 
         let state_dyn = global_state_socket.clone();
         let scheduler_dyn = scheduler_socket.clone();
+        let sync_mgr_dyn = sync_manager_socket.clone();
         socket.on(
             "requestDynamics",
             move |socket: SocketRef, data: Data<serde_json::Value>| async move {
@@ -638,8 +639,10 @@ pub fn register_handlers(
                 let is_master = ch_val.and_then(|v| v.as_str()) == Some("master")
                     || ch_val.and_then(|v| v.as_u64()) == Some(52);
                 if is_master {
-                    let req_comp = vec![0xF0, 0x43, 0x30, 0x3E, 0x0D, 0x21, 0x04, 0x03, 0x00, 0x00, 0x01, 0xF7];
-                    scheduler_dyn.enqueue(req_comp, 0).await;
+                    if !sync_mgr_dyn.is_syncing() {
+                        let req_comp = vec![0xF0, 0x43, 0x30, 0x3E, 0x0D, 0x21, 0x04, 0x03, 0x00, 0x00, 0x01, 0xF7];
+                        scheduler_dyn.enqueue(req_comp, 0).await;
+                    }
                 } else if let Some(ch) = ch_val.and_then(|v| v.as_u64()) {
                     let ch = ch as usize;
                     let state = state_dyn.read().await;
@@ -659,6 +662,10 @@ pub fn register_handlers(
                                 "comp": cs.comp
                             }),
                         );
+                    }
+                    drop(state);
+                    if sync_mgr_dyn.is_syncing() {
+                        return;
                     }
                     if ch <= 31 {
                         let req_gate = vec![0xF0, 0x43, 0x30, 0x3E, 0x0D, 0x21, 0x00, 0x05, ch as u8, 0x00, 0x01, 0xF7];
@@ -716,6 +723,7 @@ pub fn register_handlers(
                 }
                 if let Some(index) = data.get("index").and_then(|v| v.as_u64()) {
                     tracing::info!("SCENE Comando recebido: RECALL Cena {}", index);
+                    scheduler_scene.clear(Some(2)).await;
                     let sysex = vec![
                         0xF0, 0x43, 0x10, 0x3E, 0x7F, 0x10, 0x00, 0x00, index as u8, 0x02, 0x00,
                         0xF7,
@@ -725,6 +733,7 @@ pub fn register_handlers(
                     {
                         let mut state = state_scene.write().await;
                         state.scene_manager.set_active_scene(index as u8);
+                        state.fx_params.clear();
                     }
 
                     tokio::time::sleep(std::time::Duration::from_millis(2000)).await;
@@ -2541,9 +2550,13 @@ pub fn register_handlers(
 
         // --- REQUEST FX METERS (READ-ONLY 0x30 SYSEX — NENHUM WRITE) ---
         let sched_fx_meters = scheduler_socket.clone();
+        let sync_mgr_fx_meters = sync_manager_socket.clone();
         socket.on(
             "requestFxMeters",
             move |_socket: SocketRef| async move {
+                if sync_mgr_fx_meters.is_busy() {
+                    return;
+                }
                 let channels = [0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x10, 0x11, 0x12];
                 for ch in channels {
                     let req = crate::midi::protocol::build_fx_meter_request(ch);
@@ -2557,9 +2570,13 @@ pub fn register_handlers(
         // Fazer o foco uma única vez ao abrir não basta; re-lemos a seção de Effect
         // (0x7F, group 0x01, element 0x58) do slot periodicamente, como no gr_monitor.
         let sched_fx_focus = scheduler_socket.clone();
+        let sync_mgr_fx_focus = sync_manager_socket.clone();
         socket.on(
             "focusFxSlot",
             move |_socket: SocketRef, data: Data<serde_json::Value>| async move {
+                if sync_mgr_fx_focus.is_busy() {
+                    return;
+                }
                 if let Some(slot) = data.get("slot").and_then(|v| v.as_u64()).map(|v| v as u8) {
                     if slot < 4 {
                         let req = crate::midi::protocol::build_fx_editor_focus(slot);

@@ -13,6 +13,8 @@ pub struct SyncManager {
     is_syncing: Arc<AtomicBool>,
     is_fully_synced: Arc<AtomicBool>,
     is_syncing_fx: Arc<AtomicBool>,
+    pending_resync: Arc<AtomicBool>,
+    pending_force_names: Arc<AtomicBool>,
     has_synced_names: AtomicBool,
     csm: Arc<RwLock<CustomSceneManager>>,
     chunk_size: u32,
@@ -36,6 +38,8 @@ impl SyncManager {
             is_syncing: Arc::new(AtomicBool::new(false)),
             is_fully_synced: Arc::new(AtomicBool::new(false)),
             is_syncing_fx: Arc::new(AtomicBool::new(false)),
+            pending_resync: Arc::new(AtomicBool::new(false)),
+            pending_force_names: Arc::new(AtomicBool::new(false)),
             has_synced_names: AtomicBool::new(false),
             csm,
             chunk_size,
@@ -67,7 +71,12 @@ impl SyncManager {
     }
 
     pub fn fire(&self, force_names: bool, sync_type: &str, state: Arc<RwLock<GlobalState>>) {
-        if self.is_syncing.swap(true, Ordering::SeqCst) {
+        if self.is_syncing_fx.load(Ordering::SeqCst) || self.is_syncing.swap(true, Ordering::SeqCst) {
+            tracing::info!("⏳ [SyncManager] Sync/FX Sync em andamento — agendando resync pendente.");
+            self.pending_resync.store(true, Ordering::SeqCst);
+            if force_names {
+                self.pending_force_names.store(true, Ordering::SeqCst);
+            }
             return;
         }
 
@@ -84,9 +93,12 @@ impl SyncManager {
         let chunk_delay_ms = self.chunk_delay_ms;
         let time_between_fxs_requests = self.time_between_fxs_requests;
         let is_syncing_fx = self.is_syncing_fx.clone();
+        let pending_resync = self.pending_resync.clone();
+        let pending_force_names = self.pending_force_names.clone();
 
         tokio::spawn(async move {
             tracing::info!("🔄 [SyncManager] Task de sync iniciada");
+            sched.clear(Some(2)).await;
             let _ = io
                 .emit(
                     "syncStatus",
@@ -191,14 +203,18 @@ impl SyncManager {
                 chunk_delay_ms,
                 time_between_fxs_requests,
                 is_syncing_fx,
+                pending_resync,
+                pending_force_names,
             )
             .await;
         });
     }
 
     pub fn fire_manual_resync(&self, state: Arc<RwLock<GlobalState>>) {
-        if self.is_syncing.swap(true, Ordering::SeqCst) {
-            tracing::info!("⚠️ [SyncManager] Manual sync já em andamento, ignorando nova chamada.");
+        if self.is_syncing_fx.load(Ordering::SeqCst) || self.is_syncing.swap(true, Ordering::SeqCst) {
+            tracing::info!("⚠️ [SyncManager] Manual sync já em andamento — agendando resync pendente.");
+            self.pending_resync.store(true, Ordering::SeqCst);
+            self.pending_force_names.store(true, Ordering::SeqCst);
             return;
         }
 
@@ -214,9 +230,12 @@ impl SyncManager {
         let chunk_delay_ms = self.chunk_delay_ms;
         let time_between_fxs_requests = self.time_between_fxs_requests;
         let is_syncing_fx = self.is_syncing_fx.clone();
+        let pending_resync = self.pending_resync.clone();
+        let pending_force_names = self.pending_force_names.clone();
 
         tokio::spawn(async move {
             tracing::info!("🔄 [SyncManager] Manual Sync iniciado: consultando Edit Buffer e cena ativa da 01V96...");
+            sched.clear(Some(2)).await;
             let _ = io
                 .emit(
                     "syncStatus",
@@ -248,6 +267,8 @@ impl SyncManager {
                 chunk_delay_ms,
                 time_between_fxs_requests,
                 is_syncing_fx,
+                pending_resync,
+                pending_force_names,
             )
             .await;
 
@@ -274,7 +295,12 @@ impl SyncManager {
         sync_type: &str,
         state: Arc<RwLock<GlobalState>>,
     ) {
-        if self.is_syncing.swap(true, Ordering::SeqCst) {
+        if self.is_syncing_fx.load(Ordering::SeqCst) || self.is_syncing.swap(true, Ordering::SeqCst) {
+            tracing::info!("⏳ [SyncManager] Sync/FX Sync em andamento — agendando resync pendente.");
+            self.pending_resync.store(true, Ordering::SeqCst);
+            if force_names {
+                self.pending_force_names.store(true, Ordering::SeqCst);
+            }
             return;
         }
 
@@ -282,9 +308,20 @@ impl SyncManager {
 
         let sched = self.scheduler.clone();
         let io = self.io.clone();
+        let is_syncing = self.is_syncing.clone();
+        let is_fully_synced = self.is_fully_synced.clone();
+        let has_synced_names = self.has_synced_names.load(Ordering::SeqCst);
         let _sync_type = sync_type.to_string();
+        let csm = self.csm.clone();
+        let chunk_size = self.chunk_size;
+        let chunk_delay_ms = self.chunk_delay_ms;
+        let time_between_fxs_requests = self.time_between_fxs_requests;
+        let is_syncing_fx = self.is_syncing_fx.clone();
+        let pending_resync = self.pending_resync.clone();
+        let pending_force_names = self.pending_force_names.clone();
 
         tokio::spawn(async move {
+            sched.clear(Some(2)).await;
             let _ = io
                 .emit(
                     "syncStatus",
@@ -292,46 +329,6 @@ impl SyncManager {
                 )
                 .await;
 
-            for _ in 0..64 {
-                let stop = midi::master_meter::MasterMeter::build_stop_request();
-                sched.enqueue(stop, 1).await;
-            }
-
-            for i in 0u8..4 {
-                if let Some(req) = midi::protocol::build_request("kInputFader/kFader", i) {
-                    sched.enqueue(req, 1).await;
-                }
-                if let Some(req) = midi::protocol::build_request("kInputChannelOn/kChannelOn", i) {
-                    sched.enqueue(req, 1).await;
-                }
-            }
-
-            for i in 60u8..=67 {
-                if let Some(req) = midi::protocol::build_request("kInputFader/kFader", i) {
-                    sched.enqueue(req, 1).await;
-                }
-                if let Some(req) = midi::protocol::build_request("kInputChannelOn/kChannelOn", i) {
-                    sched.enqueue(req, 1).await;
-                }
-            }
-        });
-
-        self.queue_all_params(force_names, state);
-    }
-
-    fn queue_all_params(&self, force_names: bool, state: Arc<RwLock<GlobalState>>) {
-        let sched = self.scheduler.clone();
-        let io = self.io.clone();
-        let is_syncing = self.is_syncing.clone();
-        let is_fully_synced = self.is_fully_synced.clone();
-        let has_synced_names = self.has_synced_names.load(Ordering::SeqCst);
-        let csm = self.csm.clone();
-        let chunk_size = self.chunk_size;
-        let chunk_delay_ms = self.chunk_delay_ms;
-        let time_between_fxs_requests = self.time_between_fxs_requests;
-        let is_syncing_fx = self.is_syncing_fx.clone();
-
-        tokio::spawn(async move {
             queue_all_params_inner(
                 sched,
                 io,
@@ -345,6 +342,8 @@ impl SyncManager {
                 chunk_delay_ms,
                 time_between_fxs_requests,
                 is_syncing_fx,
+                pending_resync,
+                pending_force_names,
             )
             .await;
         });
@@ -363,6 +362,7 @@ impl SyncManager {
         let is_fully_synced = self.is_fully_synced.clone();
 
         tokio::spawn(async move {
+            sched.clear(Some(2)).await;
             let _ = io
                 .emit(
                     "syncStatus",
@@ -453,7 +453,7 @@ fn get_physical_short(state: &GlobalState, global_ch: u8) -> String {
     crate::custom_scenes::to_short_name(&name)
 }
 
-async fn queue_all_params_inner(
+fn queue_all_params_inner(
     sched: Arc<MidiScheduler>,
     io: SocketIo,
     state: Arc<RwLock<GlobalState>>,
@@ -466,7 +466,12 @@ async fn queue_all_params_inner(
     chunk_delay_ms: u64,
     time_between_fxs_requests: u64,
     is_syncing_fx: Arc<AtomicBool>,
-) {
+    pending_resync: Arc<AtomicBool>,
+    pending_force_names: Arc<AtomicBool>,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> {
+    Box::pin(async move {
+    let mut force_names = force_names;
+    loop {
     let mut pending_corrections: Vec<Vec<u8>> = Vec::new();
 
     let mut requests: Vec<Vec<u8>> = Vec::with_capacity(700);
@@ -752,14 +757,16 @@ async fn queue_all_params_inner(
     let total_reqs = requests.len();
     
     // Batch enqueue — em blocos (chunks) com delay, para não saturar o buffer da mesa
-    let chunk_size = chunk_size as usize;
+    let chunk_len = chunk_size as usize;
     let mut sent = 0;
-    for chunk in requests.chunks(chunk_size) {
+    for chunk in requests.chunks(chunk_len) {
         sched.enqueue_batch(chunk.to_vec(), 1).await;
         sent += chunk.len();
         
-        let st = sched.state.lock().await;
-        let remaining_in_queue = st.q0.len() + st.q1.len();
+        let remaining_in_queue = {
+            let st = sched.state.lock().await;
+            st.q0.len() + st.q1.len()
+        };
         let not_yet_enqueued = total_reqs.saturating_sub(sent);
         let total_remaining = remaining_in_queue + not_yet_enqueued;
         let current_progress = total_reqs.saturating_sub(total_remaining);
@@ -778,8 +785,10 @@ async fn queue_all_params_inner(
     let mut last_log = 0u32;
     loop {
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-        let st = sched.state.lock().await;
-        let remaining = st.q0.len() + st.q1.len();
+        let remaining = {
+            let st = sched.state.lock().await;
+            st.q0.len() + st.q1.len()
+        };
         if remaining == 0 {
             let _ = io.emit("syncStatus", &serde_json::json!({
                 "active": true,
@@ -905,6 +914,17 @@ async fn queue_all_params_inner(
     }
 
 
+    // Se outro recall/sync foi solicitado durante este sync, reexecuta de forma limpa
+    // para a cena mais recente antes de liberar is_syncing ou iniciar FX SYNC.
+    if pending_resync.swap(false, Ordering::SeqCst) {
+        force_names = pending_force_names.swap(false, Ordering::SeqCst);
+        tracing::info!("🔄 [SyncManager] Executando resync pendente agendado durante o sync anterior...");
+        sched.clear(Some(2)).await;
+        continue;
+    }
+
+    // Marca is_syncing_fx ANTES de soltar is_syncing para eliminar janela de corrida
+    is_syncing_fx.store(true, Ordering::SeqCst);
     is_syncing.store(false, Ordering::SeqCst);
     is_fully_synced.store(true, Ordering::SeqCst);
     info!("✅ [SyncManager] Sincronizacao concluida!");
@@ -924,9 +944,12 @@ async fn queue_all_params_inner(
         let state_fx = state.clone();
         let throttle_ms = time_between_fxs_requests;
         let is_syncing_fx_clone = is_syncing_fx.clone();
+        let is_syncing_parent = is_syncing.clone();
         let is_fully_synced_fx_clone = is_fully_synced.clone();
+        let pending_resync_fx = pending_resync.clone();
+        let pending_force_names_fx = pending_force_names.clone();
+        let csm_fx = csm.clone();
         tokio::spawn(async move {
-            is_syncing_fx_clone.store(true, Ordering::SeqCst);
             use crate::midi::protocol::FxSyncAck;
             use tokio::time::{timeout, Duration, sleep};
 
@@ -1013,6 +1036,44 @@ async fn queue_all_params_inner(
             is_syncing_fx_clone.store(false, Ordering::SeqCst);
             is_fully_synced_fx_clone.store(true, Ordering::SeqCst);
             let _ = io_fx.emit("fxSyncStatus", &serde_json::json!({ "active": false })).await;
+
+            // Se houve recall/sync agendado durante o FX SYNC, executa agora de forma limpa
+            if pending_resync_fx.swap(false, Ordering::SeqCst)
+                && !is_syncing_parent.swap(true, Ordering::SeqCst)
+            {
+                let next_force_names = pending_force_names_fx.swap(false, Ordering::SeqCst);
+                is_fully_synced_fx_clone.store(false, Ordering::SeqCst);
+                tracing::info!("🔄 [SyncManager] Executando resync pendente agendado durante FX SYNC...");
+                sched_fx.clear(Some(2)).await;
+                let _ = io_fx
+                    .emit(
+                        "syncStatus",
+                        &serde_json::json!({ "active": true, "type": "is_scene" }),
+                    )
+                    .await;
+                tokio::spawn(async move {
+                    queue_all_params_inner(
+                        sched_fx,
+                        io_fx,
+                        state_fx,
+                        is_syncing_parent,
+                        is_fully_synced_fx_clone,
+                        next_force_names,
+                        _has_synced_names,
+                        csm_fx,
+                        chunk_size,
+                        chunk_delay_ms,
+                        throttle_ms,
+                        is_syncing_fx_clone,
+                        pending_resync_fx,
+                        pending_force_names_fx,
+                    )
+                    .await;
+                });
+            }
         });
     }
+    break;
+    }
+    })
 }
