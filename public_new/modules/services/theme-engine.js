@@ -506,7 +506,9 @@ var ThemeEngine = (function () {
 
         // Sidebar
         var sb = theme.sidebar || {};
-        if (sb.outs_btn_color) root.style.setProperty('--sidebar-outs-btn-color', sb.outs_btn_color);
+        if (sb.outs_btn_color)  root.style.setProperty('--sidebar-outs-btn-color', sb.outs_btn_color);
+        if (sb.outs_btn_bg)     root.style.setProperty('--sidebar-outs-btn-bg', sb.outs_btn_bg);
+        if (sb.outs_btn_border) root.style.setProperty('--sidebar-outs-btn-border', sb.outs_btn_border);
 
         // Sidebar Handheld (Steam Deck, ROG Ally, Legion Go, etc.)
         var sbh = theme.sidebar_handheld || {};

@@ -1128,9 +1128,9 @@ html.legacy-ios .fader-card input[type=range]::-moz-range-thumb {
 }
 
 .dock-outs {
-    background: #28a745;
+    background: var(--sidebar-outs-btn-bg, #208637);
     color: var(--sidebar-outs-btn-color, #fff);
-    border: 1px solid #34ce57;
+    border: 1px solid var(--sidebar-outs-btn-border, #2aa546);
     transition: 0.3s;
 }
 
@@ -1526,8 +1526,8 @@ body.layout-desktop .dock-btn {
 }
 
 body.layout-desktop .dock-outs {
-    background: #28a745 !important;
-    border-color: #34ce57 !important;
+    background: var(--sidebar-outs-btn-bg, #208637) !important;
+    border-color: var(--sidebar-outs-btn-border, #2aa546) !important;
     color: var(--sidebar-outs-btn-color, #fff) !important;
 }
 
@@ -5340,8 +5340,8 @@ body.is-handheld:not(.layout-desktop):not(.is-portrait) .sidebar:not(.sidebar-mu
 
 body.is-handheld:not(.layout-desktop):not(.is-portrait) .sidebar:not(.sidebar-musician) .dock-btn {
     font-size: var(--hh-dock-btn-font-size, 13.5px);
-    height: var(--hh-dock-btn-height, 42px);
-    min-height: var(--hh-dock-btn-height, 42px);
+    height: var(--hh-dock-btn-height, 50px);
+    min-height: var(--hh-dock-btn-height, 50px);
 }
 
 body.is-handheld:not(.layout-desktop):not(.is-portrait) .sidebar:not(.sidebar-musician) #scn {
