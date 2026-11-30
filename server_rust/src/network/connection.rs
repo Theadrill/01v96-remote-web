@@ -4,7 +4,7 @@ use crate::network::SyncManager;
 use crate::state::GlobalState;
 use socketioxide::SocketIo;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use tokio::sync::{RwLock, mpsc};
 use tracing::{error, info, warn};
 
@@ -21,6 +21,8 @@ pub struct ConnectionManager {
     is_connected: Arc<AtomicBool>,
     is_fully_synced: Arc<AtomicBool>,
     last_activity: Arc<std::sync::Mutex<u64>>,
+    detected_input_meter_section: Arc<AtomicU8>,
+    last_input_meter_ms: Arc<AtomicU64>,
     busca_handle: Arc<std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>>,
     meter_handle: Arc<std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>>,
     demo_handle: Arc<std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>>,
@@ -54,6 +56,8 @@ impl ConnectionManager {
             is_connected: Arc::new(AtomicBool::new(false)),
             is_fully_synced: Arc::new(AtomicBool::new(false)),
             last_activity: Arc::new(std::sync::Mutex::new(0)),
+            detected_input_meter_section: Arc::new(AtomicU8::new(0)),
+            last_input_meter_ms: Arc::new(AtomicU64::new(0)),
             busca_handle: Arc::new(std::sync::Mutex::new(None)),
             meter_handle: Arc::new(std::sync::Mutex::new(None)),
             demo_handle: Arc::new(std::sync::Mutex::new(None)),
@@ -273,6 +277,7 @@ impl ConnectionManager {
                 *last = Self::now_ms();
             }
         }
+        self.reset_input_meter_detection();
 
         let this = self.clone();
         let interval_ms = self.config.meter_poll_interval_ms;
@@ -280,6 +285,9 @@ impl ConnectionManager {
         let handle = tokio::spawn(async move {
             let mut interval = tokio::time::interval(std::time::Duration::from_millis(interval_ms));
             interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            let mut was_ready = false;
+            let mut cycle: usize = 0;
+
             loop {
                 interval.tick().await;
 
@@ -305,39 +313,40 @@ impl ConnectionManager {
                     }
                 }
 
-                if !this.sync_manager.is_ready()
-                    || this.sync_manager.is_syncing()
-                    || !this.scheduler.is_q2_empty().await
-                {
+                if !this.sync_manager.is_ready() || this.sync_manager.is_syncing() {
+                    was_ready = false;
                     continue;
                 }
 
-                this.scheduler
-                    .enqueue(midi::master_meter::MasterMeter::build_request(), 2)
-                    .await;
-                this.scheduler
-                    .enqueue(vec![240, 67, 48, 62, 127, 33, 0, 0, 0, 0, 32, 247], 2)
-                    .await;
-                // Removed 127, 32 (and duplicate 127, 33)
-                this.scheduler
-                    .enqueue(vec![240, 67, 48, 62, 26, 33, 0, 0, 0, 0, 32, 247], 2)
-                    .await;
-                // Request all meters unconditionally to avoid Yamaha console "wake up" delays
-                this.scheduler
-                    .enqueue(vec![240, 67, 48, 62, 13, 33, 0, 0, 0, 0, 32, 247], 2) // Inputs 1-32
-                    .await;
-                this.scheduler
-                    .enqueue(vec![240, 67, 48, 62, 13, 33, 0, 0, 32, 0, 16, 247], 2) // ST IN 1-4 L/R (channel=32, length=16)
-                    .await;
-                this.scheduler
-                    .enqueue(vec![240, 67, 48, 62, 13, 33, 0, 5, 32, 0, 16, 247], 2) // FX Returns 1-4 L/R (channel=32, length=16)
-                    .await;
-                this.scheduler
-                    .enqueue(vec![240, 67, 48, 62, 13, 33, 1, 0, 0, 0, 16, 247], 2) // Bus 1-8
-                    .await;
-                this.scheduler
-                    .enqueue(vec![240, 67, 48, 62, 13, 33, 2, 0, 0, 0, 16, 247], 2) // Aux 1-8
-                    .await;
+                if !was_ready {
+                    was_ready = true;
+                    this.last_input_meter_ms
+                        .store(Self::now_ms(), Ordering::SeqCst);
+                }
+
+                if !this.scheduler.is_q2_empty().await {
+                    continue;
+                }
+
+                let mut detected = this.detected_input_meter_section.load(Ordering::SeqCst);
+                if detected != 0 {
+                    let last_ms = this.last_input_meter_ms.load(Ordering::SeqCst);
+                    let now = Self::now_ms();
+                    if should_fallback_input_meter(detected, last_ms, now) {
+                        warn!(
+                            "⚠️ [METERS] Sem resposta de input meter (section={}) há >{}ms — voltando ao modo descoberta",
+                            detected, INPUT_METER_FALLBACK_TIMEOUT_MS
+                        );
+                        this.detected_input_meter_section.store(0, Ordering::SeqCst);
+                        detected = 0;
+                    }
+                }
+
+                let batch = build_meter_batch(detected, cycle);
+                cycle = cycle.wrapping_add(1);
+                for pkt in batch {
+                    this.scheduler.enqueue(pkt, 2).await;
+                }
             }
         });
 
@@ -435,6 +444,7 @@ impl ConnectionManager {
         }
 
         self.sync_counter.reset();
+        self.reset_input_meter_detection();
         self.emit_connection_state();
 
         if self.config.remote_midi {
@@ -500,10 +510,188 @@ impl ConnectionManager {
         self.emit_connection_state();
     }
 
+    pub fn observe_meter_packet(&self, packet: &[u8]) {
+        if let Some(sec) = detect_input_meter_section(packet) {
+            self.last_input_meter_ms
+                .store(Self::now_ms(), Ordering::SeqCst);
+            if self
+                .detected_input_meter_section
+                .compare_exchange(0, sec, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok()
+            {
+                info!(
+                    "🎯 [METERS] Input meter section detectada: {} (modo prioritário ~30 FPS ativo)",
+                    sec
+                );
+            }
+        }
+    }
+
+    pub fn reset_input_meter_detection(&self) {
+        self.detected_input_meter_section
+            .store(0, Ordering::SeqCst);
+        self.last_input_meter_ms.store(0, Ordering::SeqCst);
+    }
+
     fn now_ms() -> u64 {
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_millis() as u64
+    }
+}
+
+const INPUT_METER_FALLBACK_TIMEOUT_MS: u64 = 2000;
+
+/// Extrai o byte `section` apenas se o pacote for inequivocamente um meter de Inputs 1-32
+/// da família Yamaha 01V96 (section 13, 26 ou 127; group 33; element 0; param 0; channel 0; len > 20).
+fn detect_input_meter_section(packet: &[u8]) -> Option<u8> {
+    if packet.len() > 20
+        && matches!(packet[4], 13 | 26 | 127)
+        && packet[5] == 33
+        && packet[6] == 0
+        && packet[7] == 0
+        && packet[8] == 0
+    {
+        Some(packet[4])
+    } else {
+        None
+    }
+}
+
+/// Retorna `true` se o modo otimizado ficou sem resposta de Input meter por mais que o timeout
+/// configurado, exigindo retorno automático ao modo descoberta.
+fn should_fallback_input_meter(detected_section: u8, last_input_meter_ms: u64, now_ms: u64) -> bool {
+    detected_section != 0
+        && last_input_meter_ms > 0
+        && now_ms.saturating_sub(last_input_meter_ms) > INPUT_METER_FALLBACK_TIMEOUT_MS
+}
+
+/// Monta o lote determinístico de pedidos de meter para uma rodada.
+/// - Modo otimizado (`detected_section` ∈ {13, 26, 127}): 4 pacotes (Master + Inputs 1-32 + 2 Tier 2 alternados).
+/// - Modo descoberta (`0` ou qualquer valor fora da whitelist): 8 pacotes completos (com `13` primeiro).
+fn build_meter_batch(detected_section: u8, cycle: usize) -> Vec<Vec<u8>> {
+    match detected_section {
+        13 | 26 | 127 => {
+            let mut batch = Vec::with_capacity(4);
+            batch.push(midi::master_meter::MasterMeter::build_request());
+            batch.push(vec![
+                240,
+                67,
+                48,
+                62,
+                detected_section,
+                33,
+                0,
+                0,
+                0,
+                0,
+                32,
+                247,
+            ]); // Inputs 1-32 (section validada)
+            if cycle % 2 == 0 {
+                batch.push(vec![240, 67, 48, 62, 13, 33, 1, 0, 0, 0, 16, 247]); // Bus 1-8
+                batch.push(vec![240, 67, 48, 62, 13, 33, 2, 0, 0, 0, 16, 247]); // Aux 1-8
+            } else {
+                batch.push(vec![240, 67, 48, 62, 13, 33, 0, 0, 32, 0, 16, 247]); // ST IN 1-4 L/R
+                batch.push(vec![240, 67, 48, 62, 13, 33, 0, 5, 32, 0, 16, 247]); // FX Returns 1-4 L/R
+            }
+            batch
+        }
+        _ => vec![
+            midi::master_meter::MasterMeter::build_request(),
+            vec![240, 67, 48, 62, 13, 33, 0, 0, 0, 0, 32, 247], // Inputs 1-32 (01V96 nativo primeiro)
+            vec![240, 67, 48, 62, 26, 33, 0, 0, 0, 0, 32, 247], // Inputs 1-32 (variante 26)
+            vec![240, 67, 48, 62, 127, 33, 0, 0, 0, 0, 32, 247], // Inputs 1-32 (universal 127)
+            vec![240, 67, 48, 62, 13, 33, 0, 0, 32, 0, 16, 247], // ST IN 1-4 L/R
+            vec![240, 67, 48, 62, 13, 33, 0, 5, 32, 0, 16, 247], // FX Returns 1-4 L/R
+            vec![240, 67, 48, 62, 13, 33, 1, 0, 0, 0, 16, 247], // Bus 1-8
+            vec![240, 67, 48, 62, 13, 33, 2, 0, 0, 0, 16, 247], // Aux 1-8
+        ],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_discovery_mode_sends_all_8_packets_with_section_13_first() {
+        let batch = build_meter_batch(0, 0);
+        assert_eq!(batch.len(), 8);
+        assert_eq!(batch[0], midi::master_meter::MasterMeter::build_request());
+        assert_eq!(batch[1][4], 13);
+        assert_eq!(batch[2][4], 26);
+        assert_eq!(batch[3][4], 127);
+    }
+
+    #[test]
+    fn test_invalid_section_falls_back_to_discovery_mode() {
+        for invalid in [1u8, 12, 99, 255] {
+            let batch = build_meter_batch(invalid, 0);
+            assert_eq!(batch.len(), 8, "invalid section {} must fallback to 8 packets", invalid);
+        }
+    }
+
+    #[test]
+    fn test_optimized_mode_alternates_tier2_and_preserves_tier1() {
+        for sec in [13u8, 26, 127] {
+            let even = build_meter_batch(sec, 0);
+            let odd = build_meter_batch(sec, 1);
+
+            assert_eq!(even.len(), 4);
+            assert_eq!(odd.len(), 4);
+
+            // Tier 1 em toda rodada: Master + Inputs com a section validada
+            assert_eq!(even[0], midi::master_meter::MasterMeter::build_request());
+            assert_eq!(odd[0], midi::master_meter::MasterMeter::build_request());
+            assert_eq!(even[1], vec![240, 67, 48, 62, sec, 33, 0, 0, 0, 0, 32, 247]);
+            assert_eq!(odd[1], vec![240, 67, 48, 62, sec, 33, 0, 0, 0, 0, 32, 247]);
+
+            // Tier 2 alternado: par = Bus + Aux; ímpar = ST IN + FX Returns
+            assert_eq!(even[2][6], 1); // Bus
+            assert_eq!(even[3][6], 2); // Aux
+            assert_eq!(odd[2][8], 32); // ST IN (param=0, ch=32)
+            assert_eq!(odd[2][7], 0);
+            assert_eq!(odd[3][8], 32); // FX Returns (param=5, ch=32)
+            assert_eq!(odd[3][7], 5);
+        }
+    }
+
+    #[test]
+    fn test_detect_input_meter_section_strict_whitelist() {
+        // Pacote válido de Inputs 1-32 (len > 20)
+        for sec in [13u8, 26, 127] {
+            let mut pkt = vec![0xF0, 0x43, 0x10, 0x3E, sec, 33, 0, 0, 0];
+            pkt.extend(std::iter::repeat_n(0u8, 20));
+            pkt.push(0xF7);
+            assert_eq!(detect_input_meter_section(&pkt), Some(sec));
+        }
+
+        // Rejeita Master (element=4), Bus (element=1), Aux (element=2), ST IN (ch=32), FX Return (param=5)
+        let mut bus_pkt = vec![0xF0, 0x43, 0x10, 0x3E, 13, 33, 1, 0, 0];
+        bus_pkt.extend(std::iter::repeat_n(0u8, 20));
+        assert_eq!(detect_input_meter_section(&bus_pkt), None);
+
+        let mut st_in_pkt = vec![0xF0, 0x43, 0x10, 0x3E, 13, 33, 0, 0, 32];
+        st_in_pkt.extend(std::iter::repeat_n(0u8, 20));
+        assert_eq!(detect_input_meter_section(&st_in_pkt), None);
+
+        // Rejeita section fora da whitelist
+        let mut unknown_sec = vec![0xF0, 0x43, 0x10, 0x3E, 42, 33, 0, 0, 0];
+        unknown_sec.extend(std::iter::repeat_n(0u8, 20));
+        assert_eq!(detect_input_meter_section(&unknown_sec), None);
+
+        // Rejeita pacote curto (ex: GR meter de 12 bytes)
+        let short_pkt = vec![0xF0, 0x43, 0x10, 0x3E, 13, 33, 0, 0, 0, 0, 0, 0xF7];
+        assert_eq!(detect_input_meter_section(&short_pkt), None);
+    }
+
+    #[test]
+    fn test_auto_healing_fallback_timeout() {
+        assert!(!should_fallback_input_meter(0, 1000, 5000));
+        assert!(!should_fallback_input_meter(13, 0, 5000));
+        assert!(!should_fallback_input_meter(13, 1000, 3000)); // exatamente 2000ms não dispara
+        assert!(should_fallback_input_meter(13, 1000, 3001)); // > 2000ms dispara fallback
     }
 }

@@ -306,6 +306,7 @@ pub fn start_rx_loop(
                                 ..
                             } => {
                                 meter_raw_emission = Some(packet.clone());
+                                conn_mgr_recv.observe_meter_packet(&packet);
                                 {
                                     if is_master {
                                         let mm = master_meter_recv.read().await;
