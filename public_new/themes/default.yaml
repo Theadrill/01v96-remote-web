@@ -351,3 +351,11 @@ channel_setup:
 # Sidebar — cores dos botões da barra lateral
 sidebar:
   outs_btn_color: '#ffffff'
+# Splash / Login — indicador de conexão e mensagens
+splash:
+  spinner_color: '#5cacee'
+  spinner_track: 'rgba(92, 172, 238, 0.2)'
+  spinner_offline_color: '#ff6b6b'
+  spinner_offline_track: 'rgba(255, 107, 107, 0.25)'
+  error_color: '#ff6b6b'
+  help_color: '#888888'

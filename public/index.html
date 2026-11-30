@@ -96,8 +96,15 @@
                 <h1 class="splash-title">01V96</h1>
                 <p class="splash-subtitle">LIVE SAFE</p>
             </div>
+            <!-- Estado de Conexão -->
+            <div class="splash-step" id="splashConnecting">
+                <div class="splash-spinner" id="splashConnSpinner"></div>
+                <p class="splash-msg" id="splashConnMsg">CONECTANDO AO SERVIDOR...</p>
+                <p class="splash-help styled-setupHelpText" id="splashConnDetail"></p>
+                <button class="splash-btn btn-confirm" id="splashRetryBtn" style="display:none;" onclick="retryServerConnection()">TENTAR AGORA</button>
+            </div>
             <!-- Initial Choice -->
-            <div class="splash-step" id="splashInitial">
+            <div class="splash-step styled-blockingOverlay" id="splashInitial">
                 <button class="splash-btn btn-tecnico" onclick="showSplashStep('tecnico')">TÉCNICO</button>
                 <button class="splash-btn btn-musico" onclick="showSplashStep('musico')">MÚSICO</button>
             </div>
@@ -106,6 +113,7 @@
                 <p class="splash-msg">ENTRADA TÉCNICO</p>
                 <input class="splash-input" id="tecnicoPass" inputmode="numeric" maxlength="4" placeholder="••••"
                     type="password" />
+                <p class="splash-error styled-setupError" id="tecnicoError"></p>
                 <div class="splash-actions">
                     <button class="splash-btn btn-back" onclick="showSplashStep('initial')">VOLTAR</button>
                     <button class="splash-btn btn-confirm" onclick="checkTecnicoPass()">ENTRAR</button>

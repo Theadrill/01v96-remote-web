@@ -507,6 +507,15 @@ var ThemeEngine = (function () {
         // Sidebar
         var sb = theme.sidebar || {};
         if (sb.outs_btn_color) root.style.setProperty('--sidebar-outs-btn-color', sb.outs_btn_color);
+
+        // Splash / Login
+        var sp = theme.splash || {};
+        if (sp.spinner_color)         root.style.setProperty('--splash-spinner-color', sp.spinner_color);
+        if (sp.spinner_track)         root.style.setProperty('--splash-spinner-track', sp.spinner_track);
+        if (sp.spinner_offline_color) root.style.setProperty('--splash-spinner-offline-color', sp.spinner_offline_color);
+        if (sp.spinner_offline_track) root.style.setProperty('--splash-spinner-offline-track', sp.spinner_offline_track);
+        if (sp.error_color)           root.style.setProperty('--splash-error-color', sp.error_color);
+        if (sp.help_color)            root.style.setProperty('--splash-help-color', sp.help_color);
     }
 
     return {

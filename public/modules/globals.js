@@ -60,9 +60,8 @@ window.showVolumeGeral = true;
 let outsMode = false;
 let technicianMixMode = false;
 let activeMix = 1;
-let tecnicoPassword = null; // Definido apenas pelo servidor via socket (lido do .env)
-window.tecnicoPassword = tecnicoPassword;
-window.envStatus = 'not_found';
+window.tecnicoPasswordPresent = false;
+window.envStatus = 'unknown';
 window.serverName = null;
 const savedRole = localStorage.getItem('01v96_role');
 let layoutMode = savedRole === 'musician' ? 'mobile' : (localStorage.getItem('mixer_layout') || 'mobile');

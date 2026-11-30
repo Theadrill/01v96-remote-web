@@ -3770,6 +3770,27 @@ body.is-portrait .side-btn {
     width: 100%;
 }
 
+.splash-spinner {
+    width: 34px;
+    height: 34px;
+    margin: 0 auto 4px;
+    border: 3px solid rgba(92, 172, 238, 0.2);
+    border-top-color: #5cacee;
+    border-radius: 50%;
+    animation: splashSpin 0.9s linear infinite;
+}
+
+.splash-spinner.is-offline {
+    border-color: rgba(255, 107, 107, 0.25);
+    border-top-color: #ff6b6b;
+}
+
+@keyframes splashSpin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
 .splash-btn {
     padding: 18px;
     border-radius: 12px;

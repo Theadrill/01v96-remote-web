@@ -43,26 +43,44 @@ function buildAutoRedirectTarget(tailscaleUrl) {
 
 // Decide o que fazer com a splash screen baseado no status do .env no servidor.
 // Chamado pelo listener de 'portsList' e 'setupStatus' (via 'connect' → 'checkSetupStatus').
-// - envStatus !== 'complete': limpa localStorage e mostra tela de cadastro
-// - envStatus === 'complete': auto-login se houver role salva
+// - env_status === 'unknown' | 'read_error': nunca limpa role nem abre cadastro
+// - env_status !== 'complete': limpa localStorage (quando ausente) e mostra tela de cadastro
+// - env_status === 'complete': auto-login se houver role salva, ou sai de connecting/setup para initial
 function applySetupStatus(data) {
     if (!data) return;
+    if (typeof window.clearSplashConnTimer === 'function') window.clearSplashConnTimer();
     if (data.env_status) window.envStatus = data.env_status;
     if (data.server_name) window.serverName = data.server_name;
-    if (data.env_status && data.env_status !== 'complete') {
-        try {
-            localStorage.removeItem('01v96_role');
-            localStorage.removeItem('01v96_mix');
-        } catch (e) { /* localStorage indisponível */ }
-        const splash = document.getElementById('splashScreen');
-        if (splash && splash.style.display !== 'none') {
-            if (typeof window.showSetupScreen === 'function') window.showSetupScreen();
+    if (typeof data.tecnico_password_present === 'boolean') {
+        window.tecnicoPasswordPresent = data.tecnico_password_present;
+    }
+
+    const status = data.env_status || window.envStatus;
+    if (!status || status === 'unknown') return;
+
+    const splash = document.getElementById('splashScreen');
+    const isSplashVisible = splash && splash.style.display !== 'none';
+
+    if (status === 'read_error') {
+        if (isSplashVisible && typeof window.updateSplashConnectionState === 'function') {
+            window.updateSplashConnectionState('offline', 'Erro ao ler configuração do servidor');
         }
-    } else if (data.env_status === 'complete') {
+        return;
+    }
+
+    if (status !== 'complete') {
+        if (status === 'not_found' || status === 'missing_both' || status === 'missing_password') {
+            try {
+                localStorage.removeItem('01v96_role');
+                localStorage.removeItem('01v96_mix');
+            } catch (e) { /* localStorage indisponível */ }
+        }
+        if (isSplashVisible && typeof window.showSetupScreen === 'function') {
+            window.showSetupScreen();
+        }
+    } else {
         try {
             const savedRole = localStorage.getItem('01v96_role');
-            const splash = document.getElementById('splashScreen');
-            const isSplashVisible = splash && splash.style.display !== 'none';
             if (savedRole === 'technician' && isSplashVisible) {
                 splash.style.display = 'none';
             } else if (savedRole === 'musician') {
@@ -72,6 +90,20 @@ function applySetupStatus(data) {
                     if (typeof enterMusicianMode === 'function') {
                         enterMusicianMode(parseInt(savedMix));
                     }
+                } else if (isSplashVisible && typeof showSplashStep === 'function') {
+                    const splashConn = document.getElementById('splashConnecting');
+                    const splashSetup = document.getElementById('splashSetup');
+                    if ((splashConn && splashConn.style.display !== 'none') ||
+                        (splashSetup && splashSetup.style.display !== 'none')) {
+                        showSplashStep('initial');
+                    }
+                }
+            } else if (isSplashVisible && typeof showSplashStep === 'function') {
+                const splashConn = document.getElementById('splashConnecting');
+                const splashSetup = document.getElementById('splashSetup');
+                if ((splashConn && splashConn.style.display !== 'none') ||
+                    (splashSetup && splashSetup.style.display !== 'none')) {
+                    showSplashStep('initial');
                 }
             }
         } catch (e) { /* localStorage indisponível */ }
@@ -94,8 +126,21 @@ function requestSetupStatus() {
     }
 }
 socket.on('connect', function () {
+    if (typeof window.updateSplashConnectionState === 'function' && window.envStatus === 'unknown') {
+        window.updateSplashConnectionState('connecting');
+    }
     requestSetupStatus();
     // requestGlobalNames() removido: o servidor agora faz o push passivo (resolvedNamesUpdated)
+});
+socket.on('disconnect', function () {
+    if (typeof window.updateSplashConnectionState === 'function') {
+        window.updateSplashConnectionState('offline');
+    }
+});
+socket.on('connect_error', function () {
+    if (typeof window.updateSplashConnectionState === 'function') {
+        window.updateSplashConnectionState('offline');
+    }
 });
 if (typeof socket !== 'undefined' && socket.connected) {
     requestSetupStatus();
@@ -1027,14 +1072,7 @@ socket.on('portsList', (data) => {
         return;
     }
 
-    if (data.tecnicoPassword) {
-        tecnicoPassword = data.tecnicoPassword;
-        window.tecnicoPassword = data.tecnicoPassword;
-    } else {
-        // A senha TÉCNICO vem APENAS do .env (serverPassword). Nunca de config.json.
-        tecnicoPassword = null;
-        window.tecnicoPassword = null;
-    }
+    window.tecnicoPasswordPresent = Boolean(data.tecnicoPasswordPresent ?? data.tecnicoPassword);
     if (data.serverName) {
         window.serverName = data.serverName;
     }
@@ -1043,6 +1081,7 @@ socket.on('portsList', (data) => {
         applySetupStatus({
             env_status: data.envStatus,
             server_name: data.serverName,
+            tecnico_password_present: window.tecnicoPasswordPresent,
         });
     }
 
@@ -1796,6 +1835,12 @@ socket.on('setupRequired', (data) => {
     const splash = document.getElementById('splashScreen');
     if (splash && splash.style.display === 'none') {
         if (typeof window.showSetupScreen === 'function') window.showSetupScreen();
+    }
+});
+
+socket.on('verifyTecnicoPasswordResult', (data) => {
+    if (typeof window.onVerifyTecnicoPasswordResult === 'function') {
+        window.onVerifyTecnicoPasswordResult(data);
     }
 });
 

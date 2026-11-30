@@ -1,30 +1,107 @@
-function showSplashStep(step) {
+let _splashConnTimer = null;
+let _verifyingTecnicoPass = false;
+let _verifyPassTimer = null;
+
+function clearSplashConnTimer() {
+    if (_splashConnTimer) {
+        clearTimeout(_splashConnTimer);
+        _splashConnTimer = null;
+    }
+}
+window.clearSplashConnTimer = clearSplashConnTimer;
+
+function showTecnicoError(msg) {
+    const errEl = document.getElementById('tecnicoError');
+    if (errEl) {
+        errEl.textContent = msg;
+        errEl.style.display = 'block';
+    } else {
+        alert(msg);
+    }
+}
+
+function clearTecnicoError() {
+    const errEl = document.getElementById('tecnicoError');
+    if (errEl) {
+        errEl.textContent = '';
+        errEl.style.display = 'none';
+    }
+}
+
+function showSplashStep(step, detail) {
+    const splashConnecting = document.getElementById('splashConnecting');
     const splashInitial = document.getElementById('splashInitial');
     const splashTecnico = document.getElementById('splashTecnico');
     const splashMusico = document.getElementById('splashMusico');
     const splashSetup = document.getElementById('splashSetup');
     const tecnicoPass = document.getElementById('tecnicoPass');
 
+    if (splashConnecting) splashConnecting.style.display = 'none';
     if (splashInitial) splashInitial.style.display = 'none';
     if (splashTecnico) splashTecnico.style.display = 'none';
     if (splashMusico) splashMusico.style.display = 'none';
     if (splashSetup) splashSetup.style.display = 'none';
 
+    if (step === 'connecting' || step === 'offline') {
+        if (!splashConnecting) return;
+        splashConnecting.style.display = 'flex';
+        const msgEl = document.getElementById('splashConnMsg');
+        const detailEl = document.getElementById('splashConnDetail');
+        const spinnerEl = document.getElementById('splashConnSpinner');
+        const retryBtn = document.getElementById('splashRetryBtn');
+        const hostLabel = detail || (window.location && window.location.host) || '';
+
+        if (step === 'offline') {
+            if (msgEl) msgEl.textContent = 'SEM CONEXÃO COM O SERVIDOR';
+            if (detailEl) {
+                detailEl.textContent = hostLabel
+                    ? `Tentando reconectar em ${hostLabel}...`
+                    : 'Tentando reconectar automaticamente...';
+            }
+            if (spinnerEl) spinnerEl.classList.add('is-offline');
+            if (retryBtn) retryBtn.style.display = 'block';
+        } else {
+            if (msgEl) msgEl.textContent = 'CONECTANDO AO SERVIDOR...';
+            if (detailEl) detailEl.textContent = hostLabel;
+            if (spinnerEl) spinnerEl.classList.remove('is-offline');
+            if (retryBtn) retryBtn.style.display = 'none';
+        }
+        return;
+    }
+
     if (step === 'initial') {
-        splashInitial.style.display = 'flex';
+        if (splashInitial) splashInitial.style.display = 'flex';
     } else if (step === 'tecnico') {
-        const status = (typeof window !== 'undefined' && window.envStatus) || 'not_found';
+        const isConnected = typeof socket !== 'undefined' && socket.connected;
+        const status = (typeof window !== 'undefined' && window.envStatus) || 'unknown';
+        if (!isConnected || status === 'unknown') {
+            showSplashStep(isConnected ? 'connecting' : 'offline');
+            return;
+        }
+        if (status === 'read_error') {
+            showSplashStep('offline', 'Erro ao ler configuração do servidor');
+            return;
+        }
         if (status !== 'complete') {
             if (typeof window.showSetupScreen === 'function') {
                 window.showSetupScreen();
                 return;
             }
         }
-        splashTecnico.style.display = 'flex';
-        tecnicoPass.value = '';
-        setTimeout(() => tecnicoPass.focus(), 150);
+        clearTecnicoError();
+        if (splashTecnico) splashTecnico.style.display = 'flex';
+        if (tecnicoPass) {
+            tecnicoPass.value = '';
+            setTimeout(() => tecnicoPass.focus(), 150);
+        }
     } else if (step === 'musico') {
-        splashMusico.style.display = 'flex';
+        const isConnected = typeof socket !== 'undefined' && socket.connected;
+        const status = (typeof window !== 'undefined' && window.envStatus) || 'unknown';
+        if (!isConnected || status === 'unknown') {
+            showSplashStep(isConnected ? 'connecting' : 'offline');
+            return;
+        }
+        if (splashMusico) splashMusico.style.display = 'flex';
     } else if (step === 'setup') {
         if (typeof window.showSetupScreen === 'function') {
             window.showSetupScreen();
@@ -32,30 +109,101 @@ function showSplashStep(step) {
     }
 }
 
+window.updateSplashConnectionState = function (state, detail) {
+    const splash = document.getElementById('splashScreen');
+    if (!splash || splash.style.display === 'none') return;
+    if (state === 'offline') {
+        clearSplashConnTimer();
+        showSplashStep('offline', detail);
+    } else if (state === 'connecting') {
+        if (window.envStatus === 'unknown') {
+            showSplashStep('connecting', detail);
+        }
+    }
+};
+
+window.retryServerConnection = function () {
+    showSplashStep('connecting');
+    clearSplashConnTimer();
+    _splashConnTimer = setTimeout(() => {
+        const splash = document.getElementById('splashScreen');
+        if (splash && splash.style.display !== 'none' && window.envStatus === 'unknown') {
+            showSplashStep('offline');
+        }
+    }, 4000);
+
+    if (typeof socket !== 'undefined') {
+        if (socket.connected) {
+            socket.emit('checkSetupStatus');
+        } else if (typeof socket.connect === 'function') {
+            socket.connect();
+        }
+    }
+};
+
 function checkTecnicoPass() {
-    const pass = document.getElementById('tecnicoPass').value;
-    if (!tecnicoPassword) {
-        alert('SENHA NÃO CONFIGURADA — faça a configuração inicial primeiro.');
-        document.getElementById('tecnicoPass').value = '';
-        document.getElementById('tecnicoPass').focus();
+    if (_verifyingTecnicoPass) return;
+    const tecnicoPass = document.getElementById('tecnicoPass');
+    const pass = tecnicoPass ? tecnicoPass.value.trim() : '';
+
+    if (typeof socket === 'undefined' || !socket.connected) {
+        showTecnicoError('Sem conexão com o servidor');
         return;
     }
-    if (pass === tecnicoPassword) {
+    if (pass.length !== 4) {
+        showTecnicoError('Digite a senha de 4 dígitos');
+        if (tecnicoPass) tecnicoPass.focus();
+        return;
+    }
+
+    clearTecnicoError();
+    _verifyingTecnicoPass = true;
+    if (_verifyPassTimer) clearTimeout(_verifyPassTimer);
+    _verifyPassTimer = setTimeout(() => {
+        if (_verifyingTecnicoPass) {
+            _verifyingTecnicoPass = false;
+            showTecnicoError('Servidor não respondeu — tente novamente');
+        }
+    }, 5000);
+
+    socket.emit('verifyTecnicoPassword', { password: pass });
+}
+
+window.onVerifyTecnicoPasswordResult = function (data) {
+    _verifyingTecnicoPass = false;
+    if (_verifyPassTimer) {
+        clearTimeout(_verifyPassTimer);
+        _verifyPassTimer = null;
+    }
+    const tecnicoPass = document.getElementById('tecnicoPass');
+
+    if (data && data.valid) {
+        clearTecnicoError();
         localStorage.setItem('01v96_role', 'technician');
         const splash = document.getElementById('splashScreen');
-        splash.style.pointerEvents = 'none';
-        splash.style.transition = 'opacity 0.4s ease, transform 0.4s ease';
-        splash.style.opacity = '0';
-        splash.style.transform = 'scale(1.1)';
-        setTimeout(() => {
-            splash.style.display = 'none';
-        }, 400);
+        if (splash) {
+            splash.style.pointerEvents = 'none';
+            splash.style.transition = 'opacity 0.4s ease, transform 0.4s ease';
+            splash.style.opacity = '0';
+            splash.style.transform = 'scale(1.1)';
+            setTimeout(() => {
+                splash.style.display = 'none';
+            }, 400);
+        }
+    } else if (data && data.not_configured) {
+        showTecnicoError(data.error || 'SENHA NÃO CONFIGURADA — faça a configuração inicial primeiro.');
+        if (tecnicoPass) {
+            tecnicoPass.value = '';
+            tecnicoPass.focus();
+        }
     } else {
-        alert('SENHA INCORRETA!');
-        document.getElementById('tecnicoPass').value = '';
-        document.getElementById('tecnicoPass').focus();
+        showTecnicoError((data && data.error) || 'SENHA INCORRETA!');
+        if (tecnicoPass) {
+            tecnicoPass.value = '';
+            tecnicoPass.focus();
+        }
     }
-}
+};
 
 function enterMusicianMode(foneId) {
     musicianMode = true;
@@ -119,6 +267,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const tecnicoPass = document.getElementById('tecnicoPass');
     if (tecnicoPass) {
         tecnicoPass.addEventListener('input', (e) => {
+            clearTecnicoError();
             if (e.target.value.length === 4) checkTecnicoPass();
         });
         tecnicoPass.addEventListener('keypress', (e) => {
@@ -126,15 +275,16 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
-    // A decisão de mostrar tela de cadastro vs. auto-login é tomada pelo socket.js
-    // quando o `setupStatus` (via `socket.on('connect')` → `checkSetupStatus`) ou o
-    // `portsList` chega com o envStatus real. Apenas garantimos que a splash está
-    // visível (caso o socket ainda não tenha conectado) e deixamos o usuário
-    // escolher TÉCNICO/MÚSICO pela splash normal.
     const splash = document.getElementById('splashScreen');
-    if (splash) {
-        // Mantém splash visível (CSS já é display:flex). socket.js vai trocar para
-        // showSetupScreen ou auto-login quando o setupStatus/portsList chegar.
-        splash.style.display = 'flex';
+    if (splash && splash.style.display !== 'none') {
+        if (window.envStatus === 'unknown') {
+            showSplashStep('connecting');
+            clearSplashConnTimer();
+            _splashConnTimer = setTimeout(() => {
+                if (splash.style.display !== 'none' && window.envStatus === 'unknown') {
+                    showSplashStep('offline');
+                }
+            }, 4000);
+        }
     }
 });

@@ -171,7 +171,7 @@ pub fn register_handlers(
                             "outputs": outputs_json
                         },
                         "savedConfig": config_arc,
-                        "tecnicoPassword": crate::env_config::load_password(),
+                        "tecnicoPasswordPresent": crate::env_config::load_password().is_some(),
                         "serverName": crate::env_config::load_server_name(),
                         "envStatus": crate::env_config::detect_env_status().as_str(),
                         "tailscaleUrl": ts_url
@@ -2201,6 +2201,42 @@ pub fn register_handlers(
             },
         );
 
+        // --- VERIFY TECNICO PASSWORD ---
+        socket.on(
+            "verifyTecnicoPassword",
+            move |socket: SocketRef, data: Data<serde_json::Value>| async move {
+                let candidate = data
+                    .0
+                    .get("password")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                match crate::env_config::verify_password(candidate) {
+                    Ok(true) => {
+                        let _ = socket.emit(
+                            "verifyTecnicoPasswordResult",
+                            &serde_json::json!({ "valid": true }),
+                        );
+                    }
+                    Ok(false) => {
+                        let _ = socket.emit(
+                            "verifyTecnicoPasswordResult",
+                            &serde_json::json!({ "valid": false, "error": "SENHA INCORRETA!" }),
+                        );
+                    }
+                    Err(msg) => {
+                        let _ = socket.emit(
+                            "verifyTecnicoPasswordResult",
+                            &serde_json::json!({
+                                "valid": false,
+                                "not_configured": true,
+                                "error": msg
+                            }),
+                        );
+                    }
+                }
+            },
+        );
+
         // --- GET SERVER NAME ---
         socket.on(
             "getServerName",
@@ -2348,7 +2384,7 @@ pub fn register_handlers(
                                 "success": true,
                                 "env_status": "complete",
                                 "server_name": name,
-                                "password": password
+                                "tecnico_password_present": true
                             }),
                         );
                     }

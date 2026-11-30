@@ -14,6 +14,7 @@ pub enum EnvStatus {
     MissingName,
     MissingBoth,
     NotFound,
+    ReadError,
 }
 
 impl EnvStatus {
@@ -24,6 +25,7 @@ impl EnvStatus {
             EnvStatus::MissingName => "missing_name",
             EnvStatus::MissingBoth => "missing_both",
             EnvStatus::NotFound => "not_found",
+            EnvStatus::ReadError => "read_error",
         }
     }
 
@@ -44,30 +46,34 @@ pub fn get_env_path() -> PathBuf {
     get_project_root().join(".env")
 }
 
-fn load_env_map_from(path: &Path) -> HashMap<String, String> {
+fn try_load_env_map_from(path: &Path) -> Result<HashMap<String, String>, std::io::Error> {
+    let contents = fs::read_to_string(path)?;
     let mut map = HashMap::new();
-    if !path.exists() {
-        return map;
-    }
-    match fs::read_to_string(path) {
-        Ok(contents) => {
-            for line in contents.lines() {
-                let trimmed = line.trim();
-                if trimmed.is_empty() || trimmed.starts_with('#') {
-                    continue;
-                }
-                if let Some((k, v)) = trimmed.split_once('=') {
-                    let key = k.trim().to_string();
-                    let value = v.trim().to_string();
-                    map.insert(key, value);
-                }
-            }
+    for line in contents.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
         }
+        if let Some((k, v)) = trimmed.split_once('=') {
+            let key = k.trim().to_string();
+            let value = v.trim().to_string();
+            map.insert(key, value);
+        }
+    }
+    Ok(map)
+}
+
+fn load_env_map_from(path: &Path) -> HashMap<String, String> {
+    if !path.exists() {
+        return HashMap::new();
+    }
+    match try_load_env_map_from(path) {
+        Ok(map) => map,
         Err(e) => {
             error!("[ENV] Erro ao ler .env em {:?}: {}", path, e);
+            HashMap::new()
         }
     }
-    map
 }
 
 pub fn load_env_map() -> HashMap<String, String> {
@@ -79,7 +85,13 @@ pub fn detect_env_status() -> EnvStatus {
     if !path.exists() {
         return EnvStatus::NotFound;
     }
-    let map = load_env_map_from(&path);
+    let map = match try_load_env_map_from(&path) {
+        Ok(m) => m,
+        Err(e) => {
+            error!("[ENV] Erro transitorio ao ler .env em {:?}: {}", path, e);
+            return EnvStatus::ReadError;
+        }
+    };
     let name_present = map
         .get("SERVER_NAME")
         .map(|v| !v.is_empty())
@@ -93,6 +105,13 @@ pub fn detect_env_status() -> EnvStatus {
         (false, true) => EnvStatus::MissingName,
         (true, false) => EnvStatus::MissingPassword,
         (false, false) => EnvStatus::MissingBoth,
+    }
+}
+
+pub fn verify_password(candidate: &str) -> Result<bool, &'static str> {
+    match load_password() {
+        Some(stored) => Ok(candidate.trim() == stored.trim()),
+        None => Err("SENHA NÃO CONFIGURADA — faça a configuração inicial primeiro."),
     }
 }
 
@@ -391,5 +410,17 @@ mod tests {
         assert_eq!(EnvStatus::MissingName.as_str(), "missing_name");
         assert_eq!(EnvStatus::MissingBoth.as_str(), "missing_both");
         assert_eq!(EnvStatus::NotFound.as_str(), "not_found");
+        assert_eq!(EnvStatus::ReadError.as_str(), "read_error");
+    }
+
+    #[test]
+    fn test_verify_password() {
+        with_temp_env(None, |_| {
+            assert!(verify_password("1234").is_err());
+        });
+        with_temp_env(Some("SERVER_NAME=mesa\nSERVER_PASSWORD=4321\n"), |_| {
+            assert_eq!(verify_password("4321"), Ok(true));
+            assert_eq!(verify_password("0000"), Ok(false));
+        });
     }
 }

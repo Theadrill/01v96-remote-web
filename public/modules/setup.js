@@ -35,10 +35,12 @@
     }
 
     window.showSetupScreen = function () {
+        const splashConnecting = document.getElementById('splashConnecting');
         const splashInitial = document.getElementById('splashInitial');
         const splashTecnico = document.getElementById('splashTecnico');
         const splashMusico = document.getElementById('splashMusico');
         const splashSetup = document.getElementById('splashSetup');
+        if (splashConnecting) splashConnecting.style.display = 'none';
         if (splashInitial) splashInitial.style.display = 'none';
         if (splashTecnico) splashTecnico.style.display = 'none';
         if (splashMusico) splashMusico.style.display = 'none';
@@ -57,9 +59,9 @@
         passInput.readOnly = false;
         passConfirmInput.readOnly = false;
 
-        const status = window.envStatus || 'not_found';
+        const status = window.envStatus || 'unknown';
         const existingName = window.serverName || null;
-        const passwordPresent = !!window.tecnicoPassword;
+        const passwordPresent = !!window.tecnicoPasswordPresent;
 
         if (existingName) {
             nameInput.value = existingName;
@@ -196,14 +198,7 @@
         if (data.success) {
             window.envStatus = 'complete';
             window.serverName = data.server_name || window.serverName;
-            if (data.password) {
-                window.tecnicoPassword = data.password;
-            } else {
-                // Pede ao servidor a senha atual (caso o backend decida não ecoar)
-                if (typeof socket !== 'undefined' && socket.connected) {
-                    socket.emit('getServerName');
-                }
-            }
+            window.tecnicoPasswordPresent = true;
             try {
                 localStorage.setItem('01v96_role', 'technician');
             } catch (e) { /* localStorage indisponível */ }

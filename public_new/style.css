@@ -3743,6 +3743,27 @@ body.is-portrait .side-btn {
     width: 100%;
 }
 
+.splash-spinner {
+    width: 34px;
+    height: 34px;
+    margin: 0 auto 4px;
+    border: 3px solid var(--splash-spinner-track, rgba(92, 172, 238, 0.2));
+    border-top-color: var(--splash-spinner-color, #5cacee);
+    border-radius: 50%;
+    animation: splashSpin 0.9s linear infinite;
+}
+
+.splash-spinner.is-offline {
+    border-color: var(--splash-spinner-offline-track, rgba(255, 107, 107, 0.25));
+    border-top-color: var(--splash-spinner-offline-color, #ff6b6b);
+}
+
+@keyframes splashSpin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
 .splash-btn {
     padding: 18px;
     border-radius: 12px;
@@ -6124,7 +6145,7 @@ body:not(.layout-desktop) * {
 
 .styled-setupHelpText {
     font-size: 11px;
-    color: #888;
+    color: var(--splash-help-color, #888);
     margin-bottom: 14px;
     line-height: 1.4;
 }
@@ -6139,7 +6160,7 @@ body:not(.layout-desktop) * {
 
 .styled-setupError {
     display: none;
-    color: #ff6b6b;
+    color: var(--splash-error-color, #ff6b6b);
     font-size: 12px;
     margin: 8px 0 0 0;
     line-height: 1.3;
