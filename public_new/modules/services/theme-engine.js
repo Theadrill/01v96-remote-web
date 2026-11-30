@@ -508,6 +508,22 @@ var ThemeEngine = (function () {
         var sb = theme.sidebar || {};
         if (sb.outs_btn_color) root.style.setProperty('--sidebar-outs-btn-color', sb.outs_btn_color);
 
+        // Sidebar Handheld (Steam Deck, ROG Ally, Legion Go, etc.)
+        var sbh = theme.sidebar_handheld || {};
+        if (sbh.width)                root.style.setProperty('--hh-sidebar-width', sbh.width);
+        if (sbh.dock_btn_font_size)   root.style.setProperty('--hh-dock-btn-font-size', sbh.dock_btn_font_size);
+        if (sbh.dock_btn_height)      root.style.setProperty('--hh-dock-btn-height', sbh.dock_btn_height);
+        if (sbh.scn_font_size)        root.style.setProperty('--hh-scn-font-size', sbh.scn_font_size);
+        if (sbh.scene_info_font_size) root.style.setProperty('--hh-scene-info-font-size', sbh.scene_info_font_size);
+        if (sbh.macros_font_size)     root.style.setProperty('--hh-macros-font-size', sbh.macros_font_size);
+
+        if (typeof window.syncModalOffsetToSidebar === 'function') {
+            window.syncModalOffsetToSidebar();
+        }
+        if (typeof autoScaleElement === 'function') {
+            autoScaleElement(document.getElementById('scn'));
+        }
+
         // Splash / Login
         var sp = theme.splash || {};
         if (sp.spinner_color)         root.style.setProperty('--splash-spinner-color', sp.spinner_color);

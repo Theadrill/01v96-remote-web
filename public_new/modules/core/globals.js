@@ -293,10 +293,66 @@ window.tecnicoPasswordPresent = false;
 window.envStatus = 'unknown';
 window.serverName = null;
 const savedRole = safeGetLocalStorage('01v96_role', null);
-let layoutMode = savedRole === 'musician' ? 'mobile' : (safeGetLocalStorage('mixer_layout', 'mobile') || 'mobile');
-if (typeof document !== 'undefined' && document.body) {
-    document.body.classList.toggle('layout-desktop', layoutMode === 'desktop');
+
+/**
+ * Detecta automaticamente consoles/PCs portáteis (Steam Deck, ROG Ally, Legion Go, Switch)
+ * com base na geometria lógica em landscape + presença de touch (ou UA SteamOS).
+ */
+function isDetectedHandheld() {
+    if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
+    if (window.innerWidth <= window.innerHeight) return false;
+    const ua = navigator.userAgent || '';
+    if (/iphone|ipad|ipod|android/i.test(ua)) return false;
+    if (/steam|valve/i.test(ua)) return true;
+
+    const sw = (typeof screen !== 'undefined' && screen.width) ? screen.width : 0;
+    const sh = (typeof screen !== 'undefined' && screen.height) ? screen.height : 0;
+    const hasTouch = (navigator.maxTouchPoints > 0) ||
+        (typeof window.matchMedia === 'function' && window.matchMedia('(any-pointer: coarse)').matches);
+
+    return sw >= 1100 && sw <= 1400 && sh >= 650 && sh <= 900 && hasTouch;
 }
+window.isDetectedHandheld = isDetectedHandheld;
+
+function getHandheldQueryOverride() {
+    if (typeof window === 'undefined' || !window.location || !window.location.search) return null;
+    try {
+        const val = new URLSearchParams(window.location.search).get('handheld');
+        if (val === 'on' || val === 'off') return val;
+    } catch (e) { }
+    return null;
+}
+window.getHandheldQueryOverride = getHandheldQueryOverride;
+
+function applyLayoutBodyClasses(mode) {
+    if (typeof document === 'undefined' || !document.body) return;
+    const isMusician = (typeof musicianMode !== 'undefined' && musicianMode) || savedRole === 'musician';
+    if (isMusician) {
+        document.body.classList.remove('layout-desktop');
+        document.body.classList.remove('is-handheld');
+        return;
+    }
+    const isDesktop = mode === 'desktop';
+    document.body.classList.toggle('layout-desktop', isDesktop);
+    document.body.classList.toggle('is-handheld', !isDesktop && mode === 'handheld');
+}
+window.applyLayoutBodyClasses = applyLayoutBodyClasses;
+
+const savedLayout = safeGetLocalStorage('mixer_layout', null);
+const handheldQueryOverride = getHandheldQueryOverride();
+let layoutMode;
+if (savedRole === 'musician') {
+    layoutMode = 'mobile';
+} else if (handheldQueryOverride === 'on') {
+    layoutMode = 'handheld';
+} else if (handheldQueryOverride === 'off') {
+    layoutMode = savedLayout === 'desktop' ? 'desktop' : 'mobile';
+} else if (savedLayout === 'mobile' || savedLayout === 'handheld' || savedLayout === 'desktop') {
+    layoutMode = savedLayout;
+} else {
+    layoutMode = isDetectedHandheld() ? 'handheld' : 'mobile';
+}
+applyLayoutBodyClasses(layoutMode);
 window.customNamesEnabled = safeGetLocalStorage('custom_names_enabled', 'true') !== 'false';
 let layerNavEnabled = false;
 let activeLayerStart = 0;

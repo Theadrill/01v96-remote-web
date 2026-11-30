@@ -177,18 +177,28 @@ function fallbackCopyTextToClipboard(text) {
 function setLayoutMode(mode) {
     layoutMode = mode;
     localStorage.setItem('mixer_layout', mode);
-    document.body.classList.toggle('layout-desktop', mode === 'desktop');
+    if (typeof applyLayoutBodyClasses === 'function') {
+        applyLayoutBodyClasses(mode);
+    } else {
+        document.body.classList.toggle('layout-desktop', mode === 'desktop');
+        document.body.classList.toggle('is-handheld', !musicianMode && mode === 'handheld');
+    }
     updateLayoutButtons();
     initUI();
+    syncModalOffsetToSidebar();
+    if (typeof updateDockScrollIndicators === 'function') {
+        updateDockScrollIndicators();
+    }
+    autoScaleElement(document.getElementById('scn'));
 }
 
 function updateLayoutButtons() {
     const btnMobile = document.getElementById('btnLayoutMobile');
+    const btnHandheld = document.getElementById('btnLayoutHandheld');
     const btnDesktop = document.getElementById('btnLayoutDesktop');
-    if (btnMobile && btnDesktop) {
-        btnMobile.style.background = layoutMode === 'mobile' ? '#007bff' : '#555';
-        btnDesktop.style.background = layoutMode === 'desktop' ? '#007bff' : '#555';
-    }
+    if (btnMobile) btnMobile.style.background = layoutMode === 'mobile' ? '#007bff' : '#555';
+    if (btnHandheld) btnHandheld.style.background = layoutMode === 'handheld' ? '#007bff' : '#555';
+    if (btnDesktop) btnDesktop.style.background = layoutMode === 'desktop' ? '#007bff' : '#555';
 }
 
 function setOrientation(o) {
@@ -259,6 +269,7 @@ function updateViewportInfo() {
 
     // Sincroniza o offset do modal com a largura real da sidebar
     syncModalOffsetToSidebar();
+    autoScaleElement(document.getElementById('scn'));
 
     // Compatibilidade extra para iOS (força reflow se necessário)
     // console.log(`Viewport: ${w}x${h} (${isPortrait ? 'Retrato' : 'Paisagem'})`);
@@ -513,6 +524,7 @@ function autoScaleElement(el) {
     if (!el) return;
     const parent = el.parentElement;
     if (!parent) return;
+    el.style.removeProperty('font-size');
     const cs = window.getComputedStyle(el);
     const maxSize = parseInt(cs.fontSize, 10) || 15;
     el.style.width = '100%';

@@ -351,6 +351,14 @@ channel_setup:
 # Sidebar — cores dos botões da barra lateral
 sidebar:
   outs_btn_color: '#ffffff'
+# Sidebar Handheld (Steam Deck, ROG Ally, Legion Go, etc.)
+sidebar_handheld:
+  width: 145px
+  dock_btn_font_size: 13.5px
+  dock_btn_height: 42px
+  scn_font_size: 15px
+  scene_info_font_size: 12px
+  macros_font_size: 14px
 # Splash / Login — indicador de conexão e mensagens
 splash:
   spinner_color: '#5cacee'

@@ -215,6 +215,7 @@ function enterMusicianMode(foneId) {
     // Força layout mobile em memória temporariamente para o modo músico
     layoutMode = 'mobile';
     document.body.classList.remove('layout-desktop');
+    document.body.classList.remove('is-handheld');
 
     const savedMeters = localStorage.getItem('01v96_musician_meters') === 'true';
     window.showMetersInMusicianMode = savedMeters;
