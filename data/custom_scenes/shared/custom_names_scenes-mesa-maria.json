@@ -2,12 +2,6 @@
   "mesa_nome": "mesa-maria",
   "scenes": [
     {
-      "custom_name": "CHOCO 360",
-      "physical_scene": "CHOCO 360",
-      "physical_id": 33,
-      "file": "custom_names_scene-CHOCO 360-mesa-maria.json"
-    },
-    {
       "custom_name": "SAM LEVY 360",
       "physical_scene": "SAM LEVY 360",
       "physical_id": 31,
@@ -168,6 +162,12 @@
       "physical_scene": "SOMALIA 360",
       "physical_id": 34,
       "file": "custom_names_scene-SOMALIA 360-mesa-maria.json"
+    },
+    {
+      "custom_name": "SOMALIA PALCO",
+      "physical_scene": "SOMALIA PALCO",
+      "physical_id": 33,
+      "file": "custom_names_scene-SOMALIA PALCO-mesa-maria.json"
     }
   ]
 }
