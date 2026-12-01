@@ -146,12 +146,6 @@
       "file": "custom_names_scene-SENSIBILDADE 3-mesa-maria.json"
     },
     {
-      "custom_name": "SOMALIA 360",
-      "physical_scene": "SOMALIA 360",
-      "physical_id": 34,
-      "file": "custom_names_scene-SOMALIA 360-mesa-maria.json"
-    },
-    {
       "custom_name": "IDENT DO SAMBA",
       "physical_scene": "IDENT DO SAMBA",
       "physical_id": 14,
@@ -168,6 +162,12 @@
       "physical_scene": "PGD ONLINE PAL",
       "physical_id": 56,
       "file": "custom_names_scene-PGD ONLINE PAL-mesa-maria.json"
+    },
+    {
+      "custom_name": "SOMALIA 360",
+      "physical_scene": "SOMALIA 360",
+      "physical_id": 34,
+      "file": "custom_names_scene-SOMALIA 360-mesa-maria.json"
     }
   ]
 }
