@@ -1446,28 +1446,28 @@
 }
 
 .mobile-db-ruler span.mark-0 {
-    bottom: calc(19px + (100% - 38px) * 0.8045);
+    bottom: calc(var(--strip-mobile-thumb-height, 48px) / 2 + (100% - var(--strip-mobile-thumb-height, 48px)) * 0.8045);
 }
 
 .mobile-db-ruler span.mark-m10 {
-    bottom: calc(19px + (100% - 38px) * 0.6090);
+    bottom: calc(var(--strip-mobile-thumb-height, 48px) / 2 + (100% - var(--strip-mobile-thumb-height, 48px)) * 0.6090);
 }
 
 .mobile-db-ruler span.mark-m30 {
-    bottom: calc(19px + (100% - 38px) * 0.3236);
+    bottom: calc(var(--strip-mobile-thumb-height, 48px) / 2 + (100% - var(--strip-mobile-thumb-height, 48px)) * 0.3236);
 }
 
 /* Master Mobile Ruler */
 .mobile-db-ruler.master-ruler span.mark-0 {
-    bottom: calc(19px + (100% - 38px) * 1.0);
+    bottom: calc(var(--strip-mobile-thumb-height, 48px) / 2 + (100% - var(--strip-mobile-thumb-height, 48px)) * 1.0);
 }
 
 .mobile-db-ruler.master-ruler span.mark-m10 {
-    bottom: calc(19px + (100% - 38px) * 0.8045);
+    bottom: calc(var(--strip-mobile-thumb-height, 48px) / 2 + (100% - var(--strip-mobile-thumb-height, 48px)) * 0.8045);
 }
 
 .mobile-db-ruler.master-ruler span.mark-m30 {
-    bottom: calc(19px + (100% - 38px) * 0.4135);
+    bottom: calc(var(--strip-mobile-thumb-height, 48px) / 2 + (100% - var(--strip-mobile-thumb-height, 48px)) * 0.4135);
 }
 
 /* Fader Thumbs nos moldes do sistema original */
@@ -2385,39 +2385,40 @@
 }
 
 /* Nudge Superior (+) oculto por padrão no layout mobile */
-.mobile-nudge-top {
-    display: none !important;
+.channel-strip-wrapper.mobile-strip .mobile-nudge-top {
+    display: none;
 }
 
 /* Cluster Horizontal de Nudges [-] [+] no rodapé ATIVO POR PADRÃO */
 .channel-strip-wrapper.mobile-strip .mobile-nudge-cluster {
-    display: flex !important;
-    flex-direction: row !important;
-    justify-content: center !important;
-    align-items: center !important;
-    gap: 8px !important;
-    width: 100% !important;
-    padding: 2px 2px !important;
+    display: flex;
+    flex-direction: row;
+    justify-content: center;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 2px 2px;
+    flex-shrink: 0;
 }
 
 .channel-strip-wrapper.mobile-strip .mobile-nudge-cluster .mobile-nudge-plus-cluster {
-    display: flex !important;
+    display: flex;
 }
 
 .channel-strip-wrapper.mobile-strip .mobile-nudge-cluster .mobile-nudge-btn {
-    flex: 0 0 47px !important;
-    width: 47px !important;
-    max-width: 47px !important;
-    min-width: 47px !important;
-    height: 44px !important;
-    min-height: 44px !important;
-    border-radius: var(--strip-mobile-btn-radius, 6px) !important;
-    margin: 0 !important;
+    flex: 0 0 47px;
+    width: 47px;
+    max-width: 47px;
+    min-width: 47px;
+    height: var(--strip-mobile-nudge-cluster-height, 44px);
+    min-height: var(--strip-mobile-nudge-cluster-height, 44px);
+    border-radius: var(--strip-mobile-btn-radius, 6px);
+    margin: 0;
 }
 
 .mobile-fader-track-area {
     position: relative;
-    flex: 1;
+    flex: 1 1 0;
     min-height: 180px;
     display: flex;
     justify-content: center;
@@ -2438,9 +2439,11 @@
     text-align: center;
     font-size: var(--strip-mobile-db-font-size, 18px);
     font-weight: 800;
+    line-height: 1.05;
     color: var(--strip-db-val-color, #5cacee);
     font-family: var(--strip-mobile-db-font-family, var(--strip-db-val-font-family, Consolas, Menlo, "Courier New", monospace));
     padding: 2px 0 0 0;
+    flex-shrink: 0;
     -webkit-text-stroke: var(--strip-mobile-db-stroke, 1px #000000);
     text-shadow: 0 0 2px #000000, 0 0 1px #000000;
 }
@@ -2452,6 +2455,7 @@
     color: var(--strip-patch-color, var(--strip-db-val-color, #5cacee));
     font-family: var(--strip-mobile-patch-font-family, var(--strip-patch-font-family, var(--strip-mobile-db-font-family, Consolas, Menlo, "Courier New", monospace)));
     padding: 0 0 2px 0;
+    flex-shrink: 0;
     -webkit-text-stroke: var(--strip-mobile-db-stroke, 1px #000000);
     text-shadow: 0 0 2px #000000, 0 0 1px #000000;
     overflow: hidden;
@@ -2461,52 +2465,145 @@
 
 /* =========================================================================
    MODO COMPACTO: Smartphones de altura vertical limitada em modo retrato
-   (ex: iPhone SE 2/3 <= 670px altura e <= 500px largura, ou landscape ultra baixo <= 420px)
+   (ex: iPhone SE 2/3 <= 670px altura e <= 500px largura, ou landscape baixo <= 420px)
    ========================================================================= */
 @media ((max-height: 670px) and (max-width: 500px)), (max-height: 420px) {
 
-    /* Oculta Patch Readout apenas em telas compactas verticais (economiza ~20px) */
+    /* Oculta Patch Readout apenas em telas compactas (economiza ~20px) */
     .channel-strip-wrapper.mobile-strip .mobile-patch-readout {
-        display: none !important;
+        display: none;
     }
 
-    /* 4. Elasticidade responsiva no Fader para nunca vazar */
+    /* Elasticidade responsiva no Fader usando dvh para acompanhar barras dinâmicas */
     .channel-strip-wrapper.mobile-strip .mobile-fader-track-area {
-        min-height: clamp(80px, 24vh, 160px) !important;
-        margin: 2px 0 !important;
+        min-height: clamp(52px, 22dvh, 160px);
+        margin: 2px 0;
     }
 
-    /* 5. Compactação sutil dos controles superiores */
+    /* Compactação sutil dos controles mantendo área confortável ao toque */
     .channel-strip-wrapper.mobile-strip .mobile-card-content {
-        padding: 4px 3px !important;
+        padding: 4px 3px;
     }
 
     .channel-strip-wrapper.mobile-strip .mobile-card-header {
-        font-size: 11.5px !important;
-        padding: 1px 0 !important;
+        font-size: 11.5px;
+        padding: 1px 0;
+        flex-shrink: 0;
     }
 
     .channel-strip-wrapper.mobile-strip .mobile-display-name {
-        height: 22px !important;
-        min-height: 22px !important;
-        font-size: 12px !important;
+        height: 22px;
+        min-height: 22px;
+        font-size: 12px;
+        flex-shrink: 0;
     }
 
     .channel-strip-wrapper.mobile-strip .mobile-btn-on {
-        height: 39px !important;
-        min-height: 39px !important;
-        font-size: 11px !important;
+        height: 39px;
+        min-height: 39px;
+        font-size: 11px;
     }
 
     .channel-strip-wrapper.mobile-strip .mobile-btn-solo {
-        height: 36px !important;
-        min-height: 36px !important;
-        font-size: 9.5px !important;
+        height: 36px;
+        min-height: 36px;
+        font-size: 9.5px;
+    }
+
+    .channel-strip-wrapper.mobile-strip .mobile-btn-pre {
+        height: 34px;
+        min-height: 34px;
+        font-size: 10px;
+    }
+
+    .channel-strip-wrapper.mobile-strip .mobile-btn-feature,
+    .channel-strip-wrapper.mobile-strip .mobile-btn-medidores,
+    .channel-strip-wrapper.mobile-strip .mobile-btn-posicao {
+        height: 32px;
+        min-height: 32px;
+        font-size: 9.5px;
     }
 
     .channel-strip-wrapper.mobile-strip .mobile-db-readout {
-        font-size: 15px !important;
-        padding: 1px 0 0 0 !important;
+        font-size: 14px;
+        line-height: 1.05;
+        padding: 1px 0 0 0;
+    }
+}
+
+/* =========================================================================
+   MODO ULTRA-COMPACTO: Landscape com barras de navegador visíveis (<= 360px)
+   (ex: Firefox Android em paisagem com barra de endereço inferior)
+   ========================================================================= */
+@media (max-height: 360px) {
+
+    .channel-strip-wrapper.mobile-strip {
+        --strip-mobile-thumb-height: 34px;
+        --strip-mobile-nudge-cluster-height: 34px;
+    }
+
+    .channel-strip-wrapper.mobile-strip .mobile-card-content {
+        padding: 3px 3px;
+    }
+
+    .channel-strip-wrapper.mobile-strip .mobile-card-header {
+        font-size: 10.5px;
+        line-height: 1;
+        padding: 0;
+    }
+
+    .channel-strip-wrapper.mobile-strip .mobile-display-name {
+        height: 19px;
+        min-height: 19px;
+        font-size: 11px;
+    }
+
+    .channel-strip-wrapper.mobile-strip .mobile-primary-action,
+    .channel-strip-wrapper.mobile-strip .mobile-top-action,
+    .channel-strip-wrapper.mobile-strip .mobile-feature-action,
+    .channel-strip-wrapper.mobile-strip .mobile-master-meters-toggle {
+        padding: 1px 0;
+    }
+
+    .channel-strip-wrapper.mobile-strip .mobile-btn-on {
+        height: 32px;
+        min-height: 32px;
+        font-size: 10.5px;
+    }
+
+    .channel-strip-wrapper.mobile-strip .mobile-btn-solo,
+    .channel-strip-wrapper.mobile-strip .mobile-btn-pre {
+        height: 29px;
+        min-height: 29px;
+        font-size: 9.5px;
+    }
+
+    .channel-strip-wrapper.mobile-strip .mobile-btn-feature,
+    .channel-strip-wrapper.mobile-strip .mobile-btn-medidores,
+    .channel-strip-wrapper.mobile-strip .mobile-btn-posicao {
+        height: 25px;
+        min-height: 25px;
+        font-size: 9px;
+    }
+
+    .channel-strip-wrapper.mobile-strip .mobile-fader-track-area {
+        min-height: 44px;
+        margin: 2px 0;
+    }
+
+    .channel-strip-wrapper.mobile-strip .mobile-nudge-cluster {
+        padding: 1px 2px;
+    }
+
+    .channel-strip-wrapper.mobile-strip .mobile-nudge-cluster .mobile-nudge-btn svg {
+        width: 16px;
+        height: 16px;
+    }
+
+    .channel-strip-wrapper.mobile-strip .mobile-db-readout {
+        font-size: 12.5px;
+        line-height: 1;
+        padding: 1px 0 0 0;
     }
 }
 
