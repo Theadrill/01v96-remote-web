@@ -92,6 +92,33 @@ let lastTapBandIdx = -1;
 let lastTapTime = 0;
 let lastTapPos = { x: 0, y: 0 };
 
+// Na 01V96, HPF/LPF só está ativo quando o código de modo em Q E a chave On estão ligados juntos.
+// - LowQ >= 42 com hpfOn=0 -> HPF selecionado mas desligado (bypass)
+// - LowQ <= 40 com hpfOn=1 -> Peaking normal com bit hpfOn residual em 1
+function isLowHPFActive(lowBand) {
+    if (!lowBand) return false;
+    return sysexToVal(lowBand.q) >= 42 && sysexToVal(lowBand.hpfOn) === 1;
+}
+function isHighLPFActive(highBand) {
+    if (!highBand) return false;
+    return sysexToVal(highBand.q) >= 43 && sysexToVal(highBand.lpfOn) === 1;
+}
+function isBandPassBypassed(bandKey, bandData) {
+    if (!bandData) return false;
+    const qRaw = sysexToVal(bandData.q);
+    if (bandKey === 'low') return qRaw >= 42 && sysexToVal(bandData.hpfOn) !== 1;
+    if (bandKey === 'high') return qRaw >= 43 && sysexToVal(bandData.lpfOn) !== 1;
+    return false;
+}
+function ensurePeakingQIfBypassed(ch, chState, b, label, prefix) {
+    if (b.filter.type !== 'peaking' || !chState || !chState.eq || !chState.eq[b.key]) return;
+    if (isBandPassBypassed(b.key, chState.eq[b.key])) {
+        chState.eq[b.key].q = 20;
+        b.filter.Q.value = rawToQ(20);
+        socket.emit('control', { type: `${prefix}EQ/kEQ${label}Q`, channel: ch, value: 20 });
+    }
+}
+
 function initEQEngine(ch) {
     if (!eqContext) eqContext = new (window.AudioContext || window.webkitAudioContext)();
 
@@ -102,18 +129,16 @@ function initEQEngine(ch) {
     const lowData = chEq.low || {};
     const highData = chEq.high || chEq.hi || {};
 
-    // Detecção de Modo baseada nos códigos de Q e as chaves HPF/LPF
-    // Na 01V96, se a chave HPF/LPF On (Par 4/14) for 0, é sempre Peaking.
+    // Detecção de Modo baseada nos códigos de Q e nas chaves HPF/LPF
     let lowMode = 'peaking';
     const lowQRaw = sysexToVal(lowData.q);
-    const lowHPFOn = sysexToVal(lowData.hpfOn);
 
     if (lowQRaw === 41) {
         lowMode = 'lowshelf';
-    } else if (lowQRaw >= 42 || lowHPFOn === 1) {
+    } else if (isLowHPFActive(lowData)) {
         lowMode = 'highpass';
     }
-    const lowWasHPFMode = (lowMode === 'highpass');
+    const lowBypassedHPF = isBandPassBypassed('low', lowData);
     const safeInitLowQ = (lowQRaw > 40) ? 20 : lowQRaw;
 
     let highMode = 'peaking';
@@ -121,10 +146,10 @@ function initEQEngine(ch) {
 
     if (highQRaw === 41 || highQRaw === 42) {
         highMode = 'highshelf';
-    } else if (highQRaw >= 43) {
+    } else if (isHighLPFActive(highData)) {
         highMode = 'lowpass';
     }
-    const highWasLPFMode = (highMode === 'lowpass');
+    const highBypassedLPF = isBandPassBypassed('high', highData);
     const safeInitHighQ = (highQRaw > 40) ? 20 : highQRaw;
 
     const mapping = [
@@ -137,7 +162,7 @@ function initEQEngine(ch) {
     // Usa os Q seguros (clampeados para o range peaking quando HPF/LPF está OFF)
     const safeQMap = { low: safeInitLowQ, high: safeInitHighQ };
     // Quando o modo era HPF/LPF mas está OFF: force gain=0 (mesmo comportamento do caminho real-time)
-    const forceZeroGain = { low: lowWasHPFMode, high: highWasLPFMode };
+    const forceZeroGain = { low: lowBypassedHPF, high: highBypassedLPF };
 
     mapping.forEach((m, i) => {
         const filter = eqContext.createBiquadFilter();
@@ -607,6 +632,7 @@ function onEQMove(e, ch) {
     }
 
     const prefix = getChannelParamPrefix(ch);
+    ensurePeakingQIfBypassed(ch, chState, b, label, prefix);
     socket.emit('control', { type: `${prefix}EQ/kEQ${label}F`, channel: ch, value: rawF });
     socket.emit('control', { type: `${prefix}EQ/kEQ${label}G`, channel: ch, value: rawG });
 
@@ -631,10 +657,10 @@ window.updateEQParam = function(type, val, mode = null, ch = null) {
     const chState = getChannelStateById(targetCh);
     if (!chState) return;
     if (!chState.eq) chState.eq = { on: false };
-    if (!chState.eq.low) chState.eq.low = { f:32, g:0, q:44, hpfOn:0 };
+    if (!chState.eq.low) chState.eq.low = { f:32, g:0, q:20, hpfOn:0 };
     if (!chState.eq.lowmid) chState.eq.lowmid = { f:60, g:0, q:20 };
     if (!chState.eq.himid) chState.eq.himid = { f:84, g:0, q:20 };
-    if (!chState.eq.high) chState.eq.high = { f:108, g:0, q:44, lpfOn:0 };
+    if (!chState.eq.high) chState.eq.high = { f:108, g:0, q:20, lpfOn:0 };
 
     if (type.includes('kEQHPFOn')) chState.eq.low.hpfOn = val;
     if (type.includes('kEQLPFOn')) chState.eq.high.lpfOn = val;
@@ -681,36 +707,48 @@ window.updateEQParam = function(type, val, mode = null, ch = null) {
     // Sincroniza Tipos de Filtro na UI
     let lMode = 'peaking';
     const lqRaw = sysexToVal(eq.low?.q);
-    const lhpfOn = sysexToVal(eq.low?.hpfOn);
 
     if (lqRaw === 41) {
         lMode = 'lowshelf';
-    } else if (lqRaw >= 42 || lhpfOn === 1) {
+    } else if (isLowHPFActive(eq.low)) {
         lMode = 'highpass';
     }
+    const lBypassedHPF = isBandPassBypassed('low', eq.low);
 
     if (eqBands[0]) {
         eqBands[0].filter.type = lMode;
         if (lMode === 'peaking') {
             const safeLQ = (lqRaw > 40) ? 20 : (lqRaw ?? 20);
             eqBands[0].filter.Q.value = rawToQ(safeLQ);
+            if (lBypassedHPF) {
+                eqBands[0].filter.gain.value = 0;
+            } else if (eq.low?.g !== undefined) {
+                eqBands[0].filter.gain.value = rawToGain(eq.low.g);
+            }
         }
     }
 
     let hMode = 'peaking';
-    const hqRaw = sysexToVal(eq.high?.q ?? eq.hi?.q);
+    const highBand = eq.high || eq.hi;
+    const hqRaw = sysexToVal(highBand?.q);
 
     if (hqRaw === 41 || hqRaw === 42) {
         hMode = 'highshelf';
-    } else if (hqRaw >= 43) {
+    } else if (isHighLPFActive(highBand)) {
         hMode = 'lowpass';
     }
+    const hBypassedLPF = isBandPassBypassed('high', highBand);
 
     if (eqBands[3]) {
         eqBands[3].filter.type = hMode;
         if (hMode === 'peaking') {
             const safeHQ = (hqRaw > 40) ? 20 : (hqRaw ?? 20);
             eqBands[3].filter.Q.value = rawToQ(safeHQ);
+            if (hBypassedLPF) {
+                eqBands[3].filter.gain.value = 0;
+            } else if (highBand?.g !== undefined) {
+                eqBands[3].filter.gain.value = rawToGain(highBand.g);
+            }
         }
     }
 
@@ -721,8 +759,9 @@ window.updateEQParam = function(type, val, mode = null, ch = null) {
         const b = eqBands.find(x => x.key === lookupKey);
         if (b) {
             const label = parts[1].toUpperCase() === 'HI' ? 'HIGH' : parts[1].toUpperCase();
+            const isBypassedPass = (lookupKey === 'low' && lBypassedHPF) || (lookupKey === 'high' && hBypassedLPF);
             if (parts[2] === 'F') b.filter.frequency.value = rawToFreq(val);
-            if (parts[2] === 'G') b.filter.gain.value = (b.filter.type.includes('pass')) ? 0 : rawToGain(val);
+            if (parts[2] === 'G') b.filter.gain.value = (b.filter.type.includes('pass') || isBypassedPass) ? 0 : rawToGain(val);
             if (b.filter.type.includes('pass')) {
                 b.filter.Q.value = 0.707;
                 b.filter.gain.value = 0;
@@ -982,10 +1021,8 @@ function resetSingleBandToDefault(bandIdx) {
     if (!chState.eq[b.key]) chState.eq[b.key] = {};
 
     // Verifica se HPF/LPF está ligado (Low/High) — nesse caso, só reseta freq + gain
-    const hpfOn = isLowOrHigh ? sysexToVal(chState.eq.low?.hpfOn) : 0;
-    const lpfOn = isLowOrHigh ? sysexToVal(chState.eq.high?.lpfOn) : 0;
-    const passFilterActive = (b.key === 'low'  && hpfOn === 1) ||
-                              (b.key === 'high' && lpfOn === 1);
+    const passFilterActive = (b.key === 'low'  && isLowHPFActive(chState.eq.low)) ||
+                              (b.key === 'high' && isHighLPFActive(chState.eq.high || chState.eq.hi));
 
     // Frequência: sempre reseta
     socket.emit('control', { type: `${prefix}EQ/kEQ${label}F`, channel: ch, value: defaultF });
@@ -1032,8 +1069,8 @@ window.flatEQ = function(ch) {
     const chState = getChannelStateById(ch);
     const skipHpfLpf = window.eqFlatSkipHpfLpf === true;
 
-    const isLowHpf   = skipHpfLpf && chState?.eq?.low?.hpfOn === 1;
-    const isHighLpf  = skipHpfLpf && chState?.eq?.high?.lpfOn === 1;
+    const isLowHpf   = skipHpfLpf && isLowHPFActive(chState?.eq?.low);
+    const isHighLpf  = skipHpfLpf && isHighLPFActive(chState?.eq?.high || chState?.eq?.hi);
     const resetLow   = !skipHpfLpf || !isLowHpf;
     const resetHigh  = !skipHpfLpf || !isHighLpf;
 
@@ -1140,6 +1177,7 @@ function nudgeQ(dir) {
     if (!chEq || !chEq[b.key]) return;
 
     let v = sysexToVal(chEq[b.key].q);
+    if (v > 40) v = 20; // Sai de código de modo (ex: HPF/LPF desligado) a partir do Q padrão
     // Invertido: + aumenta v (diminui Q linear = alarga), - diminui v (aumenta Q linear = afina)
     v += (dir * 1);
     if (v < 0) v = 0;
@@ -1237,6 +1275,7 @@ function nudgeGain(dir) {
     const labelMap = { 'low': 'Low', 'lowmid': 'LowMid', 'himid': 'HiMid', 'high': 'Hi' };
     const label = labelMap[b.key] || 'Low';
     const prefix = getChannelParamPrefix(ch);
+    ensurePeakingQIfBypassed(ch, state, b, label, prefix);
     socket.emit('control', { type: `${prefix}EQ/kEQ${label}G`, channel: ch, value: v });
 
     const fader = document.getElementById('eqFaderInput');
@@ -1277,6 +1316,7 @@ window.eqGainInput = function(e) {
     const prefix = getChannelParamPrefix(ch);
     const labelMap = { 'low': 'Low', 'lowmid': 'LowMid', 'himid': 'HiMid', 'high': 'Hi' };
     const label = labelMap[b.key] || 'Low';
+    ensurePeakingQIfBypassed(ch, chState, b, label, prefix);
     socket.emit('control', { type: `${prefix}EQ/kEQ${label}G`, channel: ch, value: rawG });
 
     // Atualiza Texto do Valor no Fader
