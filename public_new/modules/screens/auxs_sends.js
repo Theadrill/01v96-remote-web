@@ -83,6 +83,8 @@ var AuxSendsView = (function () {
         for (var i = 0; i < 32; i++) {
             var s = typeof getChannelStateById === 'function' ? getChannelStateById(i) : null;
             if (!s) continue;
+            // Se pareado, pula o 2º canal do par (a mesa move L+R juntos pelo canal primário)
+            if (s.paired && (i % 2 !== 0)) continue;
 
             var currentVal = s['aux' + mixNum] || 0;
             if (currentVal <= 0) continue;
@@ -141,6 +143,8 @@ var AuxSendsView = (function () {
         for (var i = 0; i < 32; i++) {
             var s = typeof getChannelStateById === 'function' ? getChannelStateById(i) : null;
             if (!s) continue;
+            // Se pareado, pula o 2º canal do par (a mesa move L+R juntos pelo canal primário)
+            if (s.paired && (i % 2 !== 0)) continue;
 
             var currentVal = s['aux' + mixNum] || 0;
             if (currentVal <= 0) continue;

@@ -253,6 +253,8 @@ function nudgeMixVolumeGeral(dir, stepDb = 0.05) {
     for (let i = 0; i < 32; i++) {
         const s = typeof channelStates !== 'undefined' ? channelStates[i] : null;
         if (!s) continue;
+        // Se pareado, pula o 2º canal do par (a mesa move L+R juntos pelo canal primário)
+        if (s.paired && (i % 2 !== 0)) continue;
         const currentVal = s[`aux${mixIdx}`] || 0;
         if (currentVal <= 0) continue;
         let nRaw = typeof getSteppedRaw === 'function'
@@ -314,6 +316,8 @@ function zeroMixVolGeral() {
     for (let i = 0; i < 32; i++) {
         const s = typeof channelStates !== 'undefined' ? channelStates[i] : null;
         if (!s) continue;
+        // Se pareado, pula o 2º canal do par (a mesa move L+R juntos pelo canal primário)
+        if (s.paired && (i % 2 !== 0)) continue;
         const currentVal = s[`aux${mixIdx}`] || 0;
         if (currentVal <= 0) continue;
         s[`aux${mixIdx}`] = 0;

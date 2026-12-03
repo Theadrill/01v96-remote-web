@@ -13,6 +13,23 @@ function saveMacroChannels() {
     }
 }
 
+function dedupePairedChannels(channelIds) {
+    const seen = new Set();
+    const result = [];
+    for (const chIdx of channelIds) {
+        const s = typeof channelStates !== 'undefined' ? channelStates[chIdx] : null;
+        if (!s) continue;
+        // Em canais pareados, controla sempre pelo canal primário (índice par / canal ímpar 1-based)
+        // para evitar enviar o valor defasado do 2º canal do par para a mesa.
+        const targetIdx = (s.paired && (chIdx % 2 !== 0)) ? (chIdx - 1) : chIdx;
+        if (!seen.has(targetIdx)) {
+            seen.add(targetIdx);
+            result.push(targetIdx);
+        }
+    }
+    return result;
+}
+
 // --- Factory de Macro Fader ---
 function createMacroFaderInstance(config) {
     const {
@@ -61,7 +78,7 @@ function createMacroFaderInstance(config) {
     }
 
     function nudge(dir, stepDb = 0.05) {
-        const channels = getChannelIds();
+        const channels = dedupePairedChannels(getChannelIds());
         if (!channels.length) return;
 
         let anyChanged = false;
@@ -213,10 +230,23 @@ const macroFader = createMacroFaderInstance({
     titleLong: 'MACRO FADER',
     getChannelIds: () => {
         const isChanLocked = (i) => window.lockedChannels && window.lockedChannels.includes("CH" + (i + 1));
+        const isPairLocked = (i) => {
+            const s = typeof channelStates !== 'undefined' ? channelStates[i] : null;
+            if (s && s.paired) {
+                const primary = (i % 2 !== 0) ? (i - 1) : i;
+                return isChanLocked(primary) || isChanLocked(primary + 1);
+            }
+            return isChanLocked(i);
+        };
         if (musicianMode) {
-            return Array.from({length: 32}, (_, i) => i).filter(i => !macroLockedChannels.includes(i) && !isChanLocked(i));
+            return Array.from({length: 32}, (_, i) => i).filter(i => {
+                const s = typeof channelStates !== 'undefined' ? channelStates[i] : null;
+                if (s && s.paired && (i % 2 !== 0)) return false;
+                if (s && s.paired && (macroLockedChannels.includes(i) || macroLockedChannels.includes(i + 1))) return false;
+                return !macroLockedChannels.includes(i) && !isPairLocked(i);
+            });
         }
-        return macroSelectedChannels.filter(i => !isChanLocked(i));
+        return dedupePairedChannels(macroSelectedChannels).filter(i => !isPairLocked(i));
     },
     showConfig: true,
     cardId: 'cardMacro',
@@ -347,11 +377,18 @@ function clearMacroSelection() {
 function toggleMacroChannel(i) {
     const isLockMode = musicianMode;
     const tempArr = isLockMode ? tempMacroLockedChannels : tempMacroSelectedChannels;
-    const idx = tempArr.indexOf(i);
-    if (idx > -1) {
-        tempArr.splice(idx, 1);
-    } else {
-        tempArr.push(i);
+    const s = typeof channelStates !== 'undefined' ? channelStates[i] : null;
+    const targets = (s && s.paired)
+        ? [(i % 2 !== 0) ? (i - 1) : i, (i % 2 !== 0) ? i : (i + 1)]
+        : [i];
+    const shouldRemove = targets.some(ch => tempArr.includes(ch));
+    for (const ch of targets) {
+        const idx = tempArr.indexOf(ch);
+        if (shouldRemove && idx > -1) {
+            tempArr.splice(idx, 1);
+        } else if (!shouldRemove && idx === -1) {
+            tempArr.push(ch);
+        }
     }
     renderMacroGrid();
 }
