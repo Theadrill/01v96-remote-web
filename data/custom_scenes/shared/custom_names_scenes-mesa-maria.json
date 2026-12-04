@@ -152,12 +152,6 @@
       "file": "custom_names_scene-DJ-mesa-maria.json"
     },
     {
-      "custom_name": "PGD ONLINE PAL",
-      "physical_scene": "PGD ONLINE PAL",
-      "physical_id": 56,
-      "file": "custom_names_scene-PGD ONLINE PAL-mesa-maria.json"
-    },
-    {
       "custom_name": "SOMALIA 360",
       "physical_scene": "SOMALIA 360",
       "physical_id": 34,
@@ -168,6 +162,12 @@
       "physical_scene": "SOMALIA PALCO",
       "physical_id": 33,
       "file": "custom_names_scene-SOMALIA PALCO-mesa-maria.json"
+    },
+    {
+      "custom_name": "PGD ONLINE PAL",
+      "physical_scene": "PGD ONLINE PAL",
+      "physical_id": 56,
+      "file": "custom_names_scene-PGD ONLINE PAL-mesa-maria.json"
     }
   ]
 }
