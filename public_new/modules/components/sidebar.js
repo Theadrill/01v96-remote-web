@@ -440,17 +440,18 @@ window.toggleGlobalNameEditor = function () {
 window.removeCustomName = function () {
     const ch = activeConfigChannel;
     if (ch === null) return;
-    const isGlobal = document.getElementById('chkGlobalName').checked;
-    if (isGlobal) {
-        socket.emit('removeGlobalName', { channel: ch, syncShared: window.customScenesSyncEnabled });
-        if (window.globalNames) {
-            delete window.globalNames[ch];
-        }
-    } else {
-        socket.emit('removeCustomName', { channel: ch, syncShared: window.customScenesSyncEnabled });
-        if (window.customNamesEnabled && window.activeCustomSceneChannels) {
-            delete window.activeCustomSceneChannels[ch];
-        }
+    // Remove tudo (Global + Custom da cena), independente do checkbox selecionado,
+    // voltando para o nome padrão físico da mesa.
+    socket.emit('removeCustomName', {
+        channel: ch,
+        syncShared: window.customScenesSyncEnabled,
+        removeAll: true
+    });
+    if (window.globalNames) {
+        delete window.globalNames[ch];
+    }
+    if (window.activeCustomSceneChannels) {
+        delete window.activeCustomSceneChannels[ch];
     }
     if (window.resolvedNames) {
         delete window.resolvedNames[ch];
@@ -569,6 +570,7 @@ window.saveChannelName = function () {
         }
     } else if (isCustom) {
         newName = normalizeNameEditor(newName).substring(0, 10);
+        if (window.globalNames) delete window.globalNames[ch];
         if (!window.activeCustomSceneChannels) window.activeCustomSceneChannels = {};
         window.activeCustomSceneChannels[ch] = { name: newName, short: newName.substring(0, 4).padEnd(4) };
         if (!window.resolvedNames) window.resolvedNames = {};
@@ -579,9 +581,11 @@ window.saveChannelName = function () {
         }
     } else {
         newName = newName.toUpperCase().substring(0, 4);
+        if (window.globalNames) delete window.globalNames[ch];
+        if (window.activeCustomSceneChannels) delete window.activeCustomSceneChannels[ch];
         if (!window.resolvedNames) window.resolvedNames = {};
         window.resolvedNames[ch] = { name: newName, short: newName, source: 'physical' };
-        socket.emit('updateName', { channel: ch, name: newName });
+        socket.emit('updateName', { channel: ch, name: newName, syncShared: window.customScenesSyncEnabled });
         if (typeof window.updateNameUI === 'function') {
             window.updateNameUI(ch, newName);
         }

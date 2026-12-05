@@ -907,67 +907,70 @@ pub fn register_handlers(
                 let sched_save = sched_save_name.clone();
                 let state_clone_save = state_save_name.clone();
                 let short = crate::custom_scenes::to_short_name(&normalized);
+                let sync_shared = data.get("syncShared").and_then(|v| v.as_bool()).unwrap_or(false);
 
-                {
-                    let mut csm = csm_clone_save.write().await;
-                    let token = csm.prepare_op();
-                    let csm_op = csm_clone_save.clone();
-                    let _io_op = io_save_event.clone();
-                    let sched_op = sched_save.clone();
-                    let state_op = state_clone_save.clone();
-                    let fname = filename.clone();
-                    let ch_id = channel_id.clone();
-                    let norm_name = normalized.clone();
-                    drop(csm);
+                // Se a cena ainda não existe em cache/disco, coleta snapshot dos canais físicos
+                // ANTES de adquirir csm.write() para nunca aninhar locks (state + csm).
+                let initial_channels = {
+                    let needs_create = {
+                        let mut csm_r = csm_clone_save.write().await;
+                        csm_r.get_scene(&filename).is_none()
+                    };
+                    if needs_create {
+                        let state_guard = state_clone_save.read().await;
+                        Some(collect_current_channels_as_entries(&state_guard))
+                    } else {
+                        None
+                    }
+                };
 
-                    tokio::spawn(async move {
-                        {
-                            let mut mgr = csm_op.write().await;
-                            if mgr.get_scene(&fname).is_none() {
-                                let state_guard = state_op.read().await;
-                                let channels = collect_current_channels_as_entries(&state_guard);
-                                drop(state_guard);
-                                mgr.create_scene(&fname, &base_name, scene_number, channels);
-                            }
-                            mgr.upsert_channel(&fname, ch_id, &norm_name);
-                            mgr.ensure_registry_entry(&scene_name, scene_number, &fname);
-                            mgr.mark_dirty(&fname);
-                            let sync_shared = data.get("syncShared").and_then(|v| v.as_bool()).unwrap_or(false);
-                            mgr.persist(sync_shared);
+                // Atualiza CSM de forma síncrona (awaited) ANTES do broadcast:
+                // 1) Se o canal estava como GLOBAL, remove o global para o custom da cena prevalecer.
+                // 2) Salva o nome customizado (preservando vazio "" quando proposital) e persiste.
+                let token = {
+                    let mut mgr = csm_clone_save.write().await;
+                    let token = mgr.prepare_op();
+                    if mgr.remove_global_name(&channel_id) {
+                        tracing::info!("[CUSTOM] saveCustomName: removido override GLOBAL do ch={}", channel);
+                    }
+                    if mgr.get_scene(&filename).is_none() {
+                        if let Some(channels) = initial_channels {
+                            mgr.create_scene(&filename, &base_name, scene_number, channels);
                         }
+                    }
+                    mgr.upsert_channel(&filename, channel_id, &normalized);
+                    mgr.ensure_registry_entry(&scene_name, scene_number, &filename);
+                    mgr.mark_dirty(&filename);
+                    mgr.persist(sync_shared);
+                    token
+                };
 
+                // Broadcast de nomes resolvidos SEMPRE após a atualização do CSM (sem race condition)
+                crate::name_resolver::broadcast(&io_save_event, &state_clone_save, &csm_clone_save).await;
 
-                        let current_name = {
-                            let state_guard = state_op.read().await;
-                            get_channel_short_name(&state_guard, channel)
-                        };
-                        drop(state_op);
-
-                        if current_name.as_deref() != Some(&short) {
-                            let short_bytes: Vec<u8> = short.bytes().take(4).collect();
-                            for (ci, &byte) in short_bytes.iter().enumerate() {
-                                if token.is_cancelled() {
-                                    return;
-                                }
-                                for req in crate::midi::protocol::build_name_change(
-                                    channel, ci as u8, byte,
-                                ) {
-                                    sched_op.enqueue(req, 0).await;
-                                }
-                                if ci < short_bytes.len() - 1 {
-                                    tokio::time::sleep(std::time::Duration::from_millis(30)).await;
-                                }
-                            }
-                        }
-                    });
-                }
-
-                // Broadcast de nomes resolvidos (fonte de verdade única)
-                let io_broadcast = io_save_name.clone();
-                let state_bcast = state_clone_save.clone();
-                let csm_bcast = csm_clone_save.clone();
+                // Envio MIDI para a mesa fica assíncrono (4 chars × 30ms) com cancelamento via token
                 tokio::spawn(async move {
-                    crate::name_resolver::broadcast(&io_broadcast, &state_bcast, &csm_bcast).await;
+                    let current_name = {
+                        let state_guard = state_clone_save.read().await;
+                        get_channel_short_name(&state_guard, channel)
+                    };
+
+                    if current_name.as_deref() != Some(&short) {
+                        let short_bytes: Vec<u8> = short.bytes().take(4).collect();
+                        for (ci, &byte) in short_bytes.iter().enumerate() {
+                            if token.is_cancelled() {
+                                return;
+                            }
+                            for req in crate::midi::protocol::build_name_change(
+                                channel, ci as u8, byte,
+                            ) {
+                                sched_save.enqueue(req, 0).await;
+                            }
+                            if ci < short_bytes.len() - 1 {
+                                tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+                            }
+                        }
+                    }
                 });
 
                 let _ = socket.emit(
@@ -989,19 +992,25 @@ pub fn register_handlers(
                     return;
                 }
                 let channel = data.get("channel").and_then(|v| v.as_u64()).unwrap_or(0) as u8;
+                let channel_id = match ChannelId::from_global_channel(channel) {
+                    Some(id) => id,
+                    None => return,
+                };
+                let remove_all = data.get("removeAll").and_then(|v| v.as_bool()).unwrap_or(false);
 
-                let (mesa_nome, scene_name) = {
+                let (mesa_nome, scene_number, scene_name) = {
                     let csm = csm_remove.read().await;
                     let mesa = csm.mesa_nome().to_string();
                     drop(csm);
                     let state = state_remove_name.read().await;
+                    let sn = state.scene_manager.active_scene_index;
                     let sname = state
                         .scene_manager
                         .current_scene
                         .as_ref()
                         .map(|s| s.name.clone())
                         .unwrap_or_default();
-                    (mesa, sname)
+                    (mesa, sn, sname)
                 };
 
                 let base_name = if let Some(pos) = scene_name.find(" - ") {
@@ -1010,21 +1019,28 @@ pub fn register_handlers(
                     scene_name
                 };
 
-                if base_name.is_empty() {
-                    return;
-                }
-
-                let filename = format!("custom_names_scene-{}-{}.json", base_name, mesa_nome);
-                let channel_id = match ChannelId::from_global_channel(channel) {
-                    Some(id) => id,
-                    None => return,
+                let fallback_filename = if base_name.is_empty() {
+                    None
+                } else {
+                    Some(format!("custom_names_scene-{}-{}.json", base_name, mesa_nome))
                 };
 
                 let sync_shared = data.get("syncShared").and_then(|v| v.as_bool()).unwrap_or(false);
                 {
                     let mut csm = csm_remove.write().await;
-                    csm.remove_channel(&filename, &channel_id);
-                    csm.persist(sync_shared);
+                    let removed_global = if remove_all {
+                        csm.remove_global_name(&channel_id)
+                    } else {
+                        false
+                    };
+                    let removed_custom = csm.remove_channel_for_physical(
+                        scene_number,
+                        fallback_filename.as_deref(),
+                        &channel_id,
+                    );
+                    if removed_global || removed_custom {
+                        csm.persist(sync_shared);
+                    }
                 }
 
                 // Enviar para a mesa se o nome resolvido agora for diferente
@@ -1721,6 +1737,43 @@ pub fn register_handlers(
                     } else if channel == 52 {
                         state.master.name = limited.clone();
                         state.master.name_chars = chars;
+                    }
+                }
+
+                // Ao salvar nome físico diretamente na mesa (sem Global/Custom), limpa overrides
+                // existentes (Global + Custom da cena ativa) para que o nome físico prevaleça.
+                if let Some(channel_id) = ChannelId::from_global_channel(channel as u8) {
+                    let (scene_number, scene_name) = {
+                        let state = state_name.read().await;
+                        let sn = state.scene_manager.active_scene_index;
+                        let sname = state
+                            .scene_manager
+                            .current_scene
+                            .as_ref()
+                            .map(|s| s.name.clone())
+                            .unwrap_or_default();
+                        (sn, sname)
+                    };
+                    let base_name = if let Some(pos) = scene_name.find(" - ") {
+                        scene_name[pos + 3..].to_string()
+                    } else {
+                        scene_name
+                    };
+                    let sync_shared = data.get("syncShared").and_then(|v| v.as_bool()).unwrap_or(false);
+                    let mut csm = csm_name.write().await;
+                    let fallback_filename = if base_name.is_empty() {
+                        None
+                    } else {
+                        Some(format!("custom_names_scene-{}-{}.json", base_name, csm.mesa_nome()))
+                    };
+                    let removed_global = csm.remove_global_name(&channel_id);
+                    let removed_custom = csm.remove_channel_for_physical(
+                        scene_number,
+                        fallback_filename.as_deref(),
+                        &channel_id,
+                    );
+                    if removed_global || removed_custom {
+                        csm.persist(sync_shared);
                     }
                 }
 

@@ -456,6 +456,48 @@ impl CustomSceneManager {
         false
     }
 
+    /// Remove o nome customizado de um canal na cena ativa correspondente a `physical_id`
+    /// (mesma resolução de `find_scene_for_physical`, garantindo que a cena esteja em cache
+    /// e evitando marcar arquivos como dirty quando o canal não existia neles).
+    /// Retorna `true` se alguma entrada foi efetivamente removida.
+    pub fn remove_channel_for_physical(
+        &mut self,
+        physical_id: u8,
+        fallback_filename: Option<&str>,
+        channel_id: &ChannelId,
+    ) -> bool {
+        let mut candidates: Vec<String> = self
+            .registry
+            .scenes
+            .iter()
+            .filter(|e| e.physical_id == physical_id)
+            .map(|e| e.file.clone())
+            .collect();
+
+        if let Some(fb) = fallback_filename {
+            if !fb.is_empty() && !candidates.iter().any(|f| f == fb) {
+                candidates.push(fb.to_string());
+            }
+        }
+
+        if candidates.is_empty() {
+            candidates.push(format!("custom_names_scene-default-{}.json", self.mesa_nome));
+        }
+
+        let mut removed_any = false;
+        for file in candidates {
+            let has_key = self
+                .get_scene(&file)
+                .map(|scene| scene.channels.contains_key(channel_id))
+                .unwrap_or(false);
+            if has_key {
+                self.remove_channel(&file, channel_id);
+                removed_any = true;
+            }
+        }
+        removed_any
+    }
+
     pub fn list_scenes(&self) -> Vec<SceneEntry> {
         self.registry.scenes.clone()
     }
@@ -1109,6 +1151,66 @@ mod tests {
         assert!(!manager.cache.contains_key(filename));
         assert!(manager.registry.scenes.iter().all(|e| e.file != filename));
         assert!(!dir.join(filename).exists());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_global_to_custom_and_remove_channel_for_physical() {
+        let dir = std::env::temp_dir().join("test_global_to_custom_remove_all");
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::create_dir_all(dir.join("local"));
+        let _ = fs::create_dir_all(dir.join("shared"));
+
+        let mut manager = CustomSceneManager::load_all(&dir, "test-mesa");
+        let ch24 = ChannelId::Input(24);
+        let filename = "custom_names_scene-TEST-test-mesa.json";
+
+        // 1. Salvar GLOBAL vazio propositalmente deve ficar vazio em global_names
+        manager.upsert_global_name(ch24.clone(), "");
+        assert_eq!(manager.get_global_names().get(&ch24).map(|e| e.name.as_str()), Some(""));
+
+        // 2. Trocar de GLOBAL -> Custom da cena remove o global e grava o custom
+        let mut initial = HashMap::new();
+        initial.insert(
+            ChannelId::Input(1),
+            ChannelNameEntry { name: "VOZ".to_string(), short: "VOZ ".to_string() },
+        );
+        manager.create_scene(filename, "TEST", 5, initial);
+        manager.ensure_registry_entry("05 - TEST", 5, filename);
+
+        assert!(manager.remove_global_name(&ch24));
+        manager.upsert_channel(filename, ch24.clone(), "CONVIDADO");
+        manager.persist(false);
+        assert!(!manager.get_global_names().contains_key(&ch24));
+        assert_eq!(
+            manager.find_scene_for_physical(5, "05 - TEST").unwrap().channels.get(&ch24).map(|e| e.name.as_str()),
+            Some("CONVIDADO")
+        );
+
+        // 3. Salvar vazio propositalmente no Custom deve ficar vazio
+        manager.upsert_channel(filename, ch24.clone(), "");
+        manager.persist(false);
+        assert_eq!(
+            manager.find_scene_for_physical(5, "05 - TEST").unwrap().channels.get(&ch24).map(|e| e.name.as_str()),
+            Some("")
+        );
+
+        // 4. Remover tudo (Global + Custom da cena ativa) limpa ambos e volta pro padrão da mesa
+        manager.upsert_global_name(ch24.clone(), "");
+        manager.persist(false);
+        assert!(manager.remove_global_name(&ch24));
+        assert!(manager.remove_channel_for_physical(5, Some(filename), &ch24));
+        manager.persist(false);
+        assert!(!manager.get_global_names().contains_key(&ch24));
+        assert!(
+            !manager.find_scene_for_physical(5, "05 - TEST").unwrap().channels.contains_key(&ch24)
+        );
+        // CH 1 da mesma cena permanece intacto
+        assert_eq!(
+            manager.find_scene_for_physical(5, "05 - TEST").unwrap().channels.get(&ChannelId::Input(1)).map(|e| e.name.as_str()),
+            Some("VOZ")
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }
