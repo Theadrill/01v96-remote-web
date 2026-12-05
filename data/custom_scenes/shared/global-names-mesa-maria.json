@@ -1,6 +1,22 @@
 {
   "mesa_nome": "mesa-maria",
   "channels": {
+    "21": {
+      "name": "DJ PALCO",
+      "short": "DJPA"
+    },
+    "29": {
+      "name": "REVERB",
+      "short": "REVE"
+    },
+    "23": {
+      "name": "DJ 360",
+      "short": "DJ36"
+    },
+    "14": {
+      "name": "MIC VIOL",
+      "short": "MICV"
+    },
     "26": {
       "name": "TOMS BATER",
       "short": "TOMS"
@@ -9,21 +25,9 @@
       "name": "SURD BATER",
       "short": "SURD"
     },
-    "23": {
-      "name": "DJ 360",
-      "short": "DJ36"
-    },
-    "21": {
-      "name": "DJ PALCO",
-      "short": "DJPA"
-    },
     "18": {
       "name": "MIC DJ",
       "short": "MICD"
-    },
-    "29": {
-      "name": "REVERB",
-      "short": "REVE"
     }
   }
 }
