@@ -2,45 +2,29 @@
   "scene_name": "SEXTETO",
   "scene_id": 34,
   "channels": {
-    "30": {
-      "name": "PAND AGUDO",
-      "short": "PAND"
+    "24": {
+      "name": "CON",
+      "short": "CON "
     },
-    "14": {
-      "name": "TANTAN",
-      "short": "TANT"
+    "33": {
+      "name": "REVERB FX",
+      "short": "REVE"
     },
-    "38": {
-      "name": "CH 38",
-      "short": "CH38"
-    },
-    "1": {
-      "name": "",
-      "short": "    "
+    "35": {
+      "name": "STI2",
+      "short": "STI2"
     },
     "19": {
       "name": "",
       "short": "    "
     },
-    "3": {
-      "name": "",
-      "short": "    "
+    "13": {
+      "name": "SURDAO",
+      "short": "SURD"
     },
-    "28": {
-      "name": "MIC VIOLAO",
-      "short": "MICV"
-    },
-    "39": {
-      "name": "STI4",
-      "short": "STI4"
-    },
-    "20": {
-      "name": "CELULAR",
-      "short": "CELU"
-    },
-    "4": {
-      "name": "",
-      "short": "    "
+    "1": {
+      "name": "V 1 C GATE",
+      "short": "V1CG"
     },
     "10": {
       "name": "BUMBO",
@@ -50,133 +34,149 @@
       "name": "MIC TANTAN",
       "short": "MICT"
     },
-    "bus5": {
-      "name": "INST P FX",
-      "short": "INST"
-    },
-    "9": {
-      "name": "BUMB AGUDO",
-      "short": "BUMB"
-    },
-    "24": {
-      "name": "",
-      "short": "    "
-    },
-    "15": {
-      "name": "PANDEIRO",
-      "short": "PAND"
-    },
-    "16": {
-      "name": "OUTRO",
-      "short": "OUTR"
-    },
-    "21": {
-      "name": "TECLADO",
-      "short": "TECL"
-    },
-    "34": {
-      "name": "CH 34",
-      "short": "CH34"
-    },
-    "22": {
-      "name": "R-CL",
-      "short": "RCL "
-    },
-    "23": {
-      "name": "MIC DJ",
-      "short": "MICD"
-    },
-    "8": {
-      "name": "",
-      "short": "    "
-    },
     "5": {
       "name": "BAIXO",
       "short": "BAIX"
-    },
-    "35": {
-      "name": "STI2",
-      "short": "STI2"
-    },
-    "2": {
-      "name": "",
-      "short": "    "
-    },
-    "40": {
-      "name": "CH 40",
-      "short": "CH40"
-    },
-    "18": {
-      "name": "DJ",
-      "short": "DJ  "
-    },
-    "25": {
-      "name": "REGENCIA",
-      "short": "REGE"
-    },
-    "37": {
-      "name": "STI3",
-      "short": "STI3"
-    },
-    "33": {
-      "name": "REVERB FX",
-      "short": "REVE"
-    },
-    "7": {
-      "name": "VIOLAO",
-      "short": "VIOL"
-    },
-    "36": {
-      "name": "CH 36",
-      "short": "CH36"
     },
     "17": {
       "name": "",
       "short": "    "
     },
-    "master": {
-      "name": "ST",
-      "short": "ST  "
+    "4": {
+      "name": "V SF C GAT",
+      "short": "VSFC"
     },
-    "bus3": {
-      "name": "VLOW",
-      "short": "VLOW"
-    },
-    "32": {
-      "name": "TANT AGUDO",
-      "short": "TANT"
-    },
-    "6": {
-      "name": "CAVACO",
-      "short": "CAVA"
+    "34": {
+      "name": "CH 34",
+      "short": "CH34"
     },
     "12": {
       "name": "TOMS",
       "short": "TOMS"
     },
-    "13": {
-      "name": "SURDAO",
-      "short": "SURD"
+    "28": {
+      "name": "MIC VIOLAO",
+      "short": "MICV"
     },
-    "27": {
-      "name": "MIC PANDEI",
-      "short": "MICP"
+    "18": {
+      "name": "DJ",
+      "short": "DJ  "
     },
-    "29": {
-      "name": "",
-      "short": "    "
+    "bus5": {
+      "name": "INST P FX",
+      "short": "INST"
     },
-    "31": {
-      "name": "VOCALISTA",
-      "short": "VOCA"
+    "6": {
+      "name": "CAVACO",
+      "short": "CAVA"
+    },
+    "9": {
+      "name": "BUMB AGUDO",
+      "short": "BUMB"
+    },
+    "30": {
+      "name": "PAND AGUDO",
+      "short": "PAND"
+    },
+    "14": {
+      "name": "TANTAN",
+      "short": "TANT"
     },
     "11": {
       "name": "CHIMBAL",
       "short": "CHIM"
     },
+    "38": {
+      "name": "CH 38",
+      "short": "CH38"
+    },
+    "27": {
+      "name": "MIC PANDEI",
+      "short": "MICP"
+    },
+    "40": {
+      "name": "CH 40",
+      "short": "CH40"
+    },
+    "29": {
+      "name": "",
+      "short": "    "
+    },
+    "16": {
+      "name": "OUTRO",
+      "short": "OUTR"
+    },
+    "master": {
+      "name": "ST",
+      "short": "ST  "
+    },
+    "32": {
+      "name": "TANT AGUDO",
+      "short": "TANT"
+    },
+    "31": {
+      "name": "VOCALISTA",
+      "short": "VOCA"
+    },
+    "39": {
+      "name": "STI4",
+      "short": "STI4"
+    },
+    "20": {
+      "name": "CELULAR",
+      "short": "CELU"
+    },
+    "bus3": {
+      "name": "VLOW",
+      "short": "VLOW"
+    },
+    "23": {
+      "name": "MIC DJ",
+      "short": "MICD"
+    },
+    "15": {
+      "name": "PANDEIRO",
+      "short": "PAND"
+    },
+    "22": {
+      "name": "R-CL",
+      "short": "RCL "
+    },
+    "36": {
+      "name": "CH 36",
+      "short": "CH36"
+    },
     "bus1": {
       "name": "VHIGH",
       "short": "VHIG"
+    },
+    "25": {
+      "name": "REGENCIA",
+      "short": "REGE"
+    },
+    "3": {
+      "name": "V 3 C GATE",
+      "short": "V3CG"
+    },
+    "2": {
+      "name": "V 2 C GATE",
+      "short": "V2CG"
+    },
+    "7": {
+      "name": "VIOLAO",
+      "short": "VIOL"
+    },
+    "21": {
+      "name": "TECLADO",
+      "short": "TECL"
+    },
+    "8": {
+      "name": "VIOL AGUDO",
+      "short": "VIOL"
+    },
+    "37": {
+      "name": "STI3",
+      "short": "STI3"
     }
   }
 }
