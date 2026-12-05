@@ -2,197 +2,201 @@
   "scene_name": "PGD ONLINE PAL",
   "scene_id": 56,
   "channels": {
-    "8": {
-      "name": "VIOL GRAVE",
-      "short": "VIOL"
-    },
-    "7": {
-      "name": "TAMBORIM",
-      "short": "TAMB"
-    },
-    "2": {
-      "name": "CHIMBAL",
-      "short": "CHIM"
-    },
-    "mix3": {
-      "name": "F VIOL",
-      "short": "FVIO"
-    },
-    "12": {
-      "name": "MIC 2",
-      "short": "MIC2"
-    },
     "27": {
       "name": "",
       "short": "    "
-    },
-    "38": {
-      "name": "CH 38",
-      "short": "CH38"
-    },
-    "10": {
-      "name": "VIOLAO",
-      "short": "VIOL"
-    },
-    "mix7": {
-      "name": "F SURDAO",
-      "short": "FSUR"
-    },
-    "28": {
-      "name": "",
-      "short": "    "
-    },
-    "mix2": {
-      "name": "F BATERIA",
-      "short": "FBAT"
-    },
-    "4": {
-      "name": "PANDEIRO",
-      "short": "PAND"
-    },
-    "33": {
-      "name": "STER",
-      "short": "STER"
-    },
-    "31": {
-      "name": "TANT AGUDO",
-      "short": "TANT"
-    },
-    "mix5": {
-      "name": "F RECO",
-      "short": "FREC"
-    },
-    "mix1": {
-      "name": "F VOCAL",
-      "short": "FVOC"
-    },
-    "35": {
-      "name": "STER",
-      "short": "STER"
-    },
-    "24": {
-      "name": "DJ 360",
-      "short": "DJ36"
-    },
-    "23": {
-      "name": "DJ 360",
-      "short": "DJ36"
-    },
-    "5": {
-      "name": "TANTAN",
-      "short": "TANT"
-    },
-    "mix6": {
-      "name": "F PAND",
-      "short": "FPAN"
-    },
-    "29": {
-      "name": "VOZES",
-      "short": "VOZE"
-    },
-    "40": {
-      "name": "CH 40",
-      "short": "CH40"
-    },
-    "15": {
-      "name": "REGENCIA",
-      "short": "REGE"
     },
     "34": {
       "name": "CH 34",
       "short": "CH34"
     },
-    "26": {
-      "name": "TOMS",
-      "short": "TOMS"
+    "bus2": {
+      "name": "JBL VAR",
+      "short": "JBLV"
     },
-    "36": {
-      "name": "CH 36",
-      "short": "CH36"
-    },
-    "30": {
-      "name": "PAND AGUDO",
-      "short": "PAND"
-    },
-    "11": {
-      "name": "MIC HAMILT",
-      "short": "MICH"
-    },
-    "20": {
-      "name": "MIC VOCALI",
-      "short": "MICV"
-    },
-    "21": {
-      "name": "DJ PALCO",
-      "short": "DJPA"
+    "14": {
+      "name": "",
+      "short": "    "
     },
     "13": {
       "name": "MIC 3",
       "short": "MIC3"
     },
-    "18": {
-      "name": "MIC DJ",
-      "short": "MICD"
+    "3": {
+      "name": "SURDAO",
+      "short": "SURD"
     },
-    "14": {
-      "name": "ALISSON",
-      "short": "ALIS"
+    "38": {
+      "name": "CH 38",
+      "short": "CH38"
+    },
+    "29": {
+      "name": "VOZES",
+      "short": "VOZE"
     },
     "19": {
       "name": "MIC DAVI",
       "short": "MICD"
     },
+    "master": {
+      "name": "STEREO",
+      "short": "STER"
+    },
+    "4": {
+      "name": "PANDEIRO",
+      "short": "PAND"
+    },
     "1": {
       "name": "BUMBO",
       "short": "BUMB"
     },
-    "17": {
-      "name": "CONVIDAD 2",
-      "short": "CONV"
+    "8": {
+      "name": "VIOL GRAVE",
+      "short": "VIOL"
     },
-    "3": {
-      "name": "SURDAO",
-      "short": "SURD"
-    },
-    "37": {
-      "name": "STER",
-      "short": "STER"
-    },
-    "6": {
-      "name": "RECO",
-      "short": "RECO"
-    },
-    "39": {
-      "name": "STER",
-      "short": "STER"
-    },
-    "bus2": {
-      "name": "JBL VAR",
-      "short": "JBLV"
-    },
-    "32": {
-      "name": "KICK AGUDO",
-      "short": "KICK"
+    "24": {
+      "name": "DJ 360",
+      "short": "DJ36"
     },
     "25": {
       "name": "SURDO BAT",
       "short": "SURD"
     },
-    "master": {
-      "name": "STEREO",
+    "7": {
+      "name": "TAMBORIM",
+      "short": "TAMB"
+    },
+    "23": {
+      "name": "DJ 360",
+      "short": "DJ36"
+    },
+    "35": {
+      "name": "STER",
       "short": "STER"
     },
-    "16": {
-      "name": "CEL",
-      "short": "CEL "
+    "40": {
+      "name": "CH 40",
+      "short": "CH40"
     },
     "22": {
       "name": "DJ2",
       "short": "DJ2 "
     },
+    "mix5": {
+      "name": "F SURDAO",
+      "short": "FSUR"
+    },
+    "21": {
+      "name": "DJ PALCO",
+      "short": "DJPA"
+    },
+    "32": {
+      "name": "KICK AGUDO",
+      "short": "KICK"
+    },
+    "20": {
+      "name": "MIC VOCALI",
+      "short": "MICV"
+    },
+    "mix7": {
+      "name": "F TANTAN",
+      "short": "FTAN"
+    },
+    "6": {
+      "name": "RECO",
+      "short": "RECO"
+    },
+    "31": {
+      "name": "TANT AGUDO",
+      "short": "TANT"
+    },
+    "11": {
+      "name": "MIC HAMILT",
+      "short": "MICH"
+    },
+    "mix3": {
+      "name": "F PANDEIRO",
+      "short": "FPAN"
+    },
+    "26": {
+      "name": "TOMS",
+      "short": "TOMS"
+    },
+    "33": {
+      "name": "STER",
+      "short": "STER"
+    },
+    "15": {
+      "name": "REGENCIA",
+      "short": "REGE"
+    },
+    "30": {
+      "name": "PAND AGUDO",
+      "short": "PAND"
+    },
+    "39": {
+      "name": "STER",
+      "short": "STER"
+    },
+    "5": {
+      "name": "TANTAN",
+      "short": "TANT"
+    },
     "9": {
       "name": "CAVACO",
       "short": "CAVA"
+    },
+    "mix6": {
+      "name": "F PAND",
+      "short": "FPAN"
+    },
+    "10": {
+      "name": "VIOLAO",
+      "short": "VIOL"
+    },
+    "12": {
+      "name": "MIC 2",
+      "short": "MIC2"
+    },
+    "2": {
+      "name": "CHIMBAL",
+      "short": "CHIM"
+    },
+    "mix1": {
+      "name": "F HARM 2",
+      "short": "FHAR"
+    },
+    "18": {
+      "name": "MIC DJ",
+      "short": "MICD"
+    },
+    "mix2": {
+      "name": "F RECO",
+      "short": "FREC"
+    },
+    "28": {
+      "name": "",
+      "short": "    "
+    },
+    "36": {
+      "name": "CH 36",
+      "short": "CH36"
+    },
+    "37": {
+      "name": "STER",
+      "short": "STER"
+    },
+    "mix4": {
+      "name": "F HARM 1",
+      "short": "FHAR"
+    },
+    "17": {
+      "name": "CONVIDAD 2",
+      "short": "CONV"
+    },
+    "16": {
+      "name": "CEL",
+      "short": "CEL "
     }
   }
 }
