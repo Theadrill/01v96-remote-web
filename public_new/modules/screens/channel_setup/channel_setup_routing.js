@@ -121,8 +121,8 @@ window.renderRouting = function(chIdx) {
                 <span class="etc-pan-ch-label">${label}</span>
                 <input type="range" id="etcPanSl-${globalCh}" class="dyn-slider etc-pan-slider"
                        min="-63" max="63" step="1" value="${getPanValue(globalCh)}"
-                       oninput="onMobilePanChange(event, ${globalCh})"
-                       onpointerup="onMobilePanTap(event, [${panChannels.join(',')}])">
+                       onpointerdown="onMobilePanDown(event, ${globalCh})"
+                       oninput="onMobilePanChange(event, ${globalCh})">
             </div>
         `;
     };
@@ -147,8 +147,8 @@ window.renderRouting = function(chIdx) {
                             </div>
                             <input type="range" id="etcPanSl-${panChannels[0]}" class="dyn-slider etc-pan-slider"
                                    min="-63" max="63" step="1" value="${getPanValue(panChannels[0])}"
-                                   oninput="onMobilePanChange(event, ${panChannels[0]})"
-                                   onpointerup="onMobilePanTap(event, [${panChannels[0]}])">
+                                   onpointerdown="onMobilePanDown(event, ${panChannels[0]})"
+                                   oninput="onMobilePanChange(event, ${panChannels[0]})">
                         </div>
                     `}
                 </div>
@@ -248,16 +248,41 @@ window.renderRouting = function(chIdx) {
     }
 };
 
-let mobilePanTapTimer = null;
-let mobilePanLastTapTime = 0;
+function applyMobilePan(ch, value) {
+    const state = getChannelStateById(ch);
+    if (state) state.pan = value;
+    if (appReady && typeof socket !== 'undefined' && socket) {
+        socket.emit('setPan', { channel: ch, value: value });
+    }
+}
+
+// Só permite alterar o pan arrastando o thumb; tocar na trilha não move o thumb.
+let mobilePanDragAllowed = true;
+
+function isPanThumbHit(el, clientX) {
+    const rect = el.getBoundingClientRect();
+    if (!rect || !rect.width) return true; // sem medição, não bloqueia
+    const thumbWidth = 19; // largura do thumb do PAN mobile (style.css)
+    const usable = rect.width - thumbWidth;
+    const value = parseInt(el.value, 10) || 0;
+    const ratio = (value + 63) / 126;
+    const thumbCenter = rect.left + thumbWidth / 2 + ratio * usable;
+    return Math.abs(clientX - thumbCenter) <= thumbWidth / 2 + 8;
+}
+
+window.onMobilePanDown = function(e, ch) {
+    mobilePanDragAllowed = isPanThumbHit(e.currentTarget, e.clientX);
+    if (!mobilePanDragAllowed) e.preventDefault();
+};
 
 window.onMobilePanChange = function(e, ch) {
-    const newPan = parseInt(e.target.value, 10);
-    const state = getChannelStateById(ch);
-    if (state) state.pan = newPan;
-    if (appReady && typeof socket !== 'undefined' && socket) {
-        socket.emit('setPan', { channel: ch, value: newPan });
+    if (!mobilePanDragAllowed) {
+        // Toque na trilha: desfaz o salto que o navegador aplica no thumb.
+        const state = getChannelStateById(ch);
+        e.target.value = state && state.pan !== undefined ? state.pan : 0;
+        return;
     }
+    applyMobilePan(ch, parseInt(e.target.value, 10));
 };
 
 window.resetMobilePanPair = function(channels) {
@@ -274,26 +299,6 @@ window.resetMobilePanPair = function(channels) {
             socket.emit('setPan', { channel: ch, value: 0 });
         }
     });
-};
-
-window.onMobilePanTap = function(e, channels) {
-    const now = Date.now();
-    if (now - mobilePanLastTapTime < 300) {
-        if (mobilePanTapTimer) {
-            clearTimeout(mobilePanTapTimer);
-            mobilePanTapTimer = null;
-        }
-        mobilePanLastTapTime = 0;
-        window.resetMobilePanPair(channels);
-        e.preventDefault();
-        e.stopPropagation();
-    } else {
-        mobilePanLastTapTime = now;
-        mobilePanTapTimer = setTimeout(() => {
-            mobilePanLastTapTime = 0;
-            mobilePanTapTimer = null;
-        }, 300);
-    }
 };
 
 window.toggleStereoAssignment = function(chIdx) {

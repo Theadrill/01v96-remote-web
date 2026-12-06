@@ -640,6 +640,10 @@ let sliderRevertState = null;
 function restrictSliderTrackTap(e) {
     if (e.target.tagName === 'INPUT' && e.target.type === 'range') {
         const input = e.target;
+
+        // O PAN mobile tem proteção própria (só arrasta pelo thumb, sem disable).
+        if (input.classList.contains('etc-pan-slider')) return;
+
         const rect = input.getBoundingClientRect();
 
         // Detecta orientação

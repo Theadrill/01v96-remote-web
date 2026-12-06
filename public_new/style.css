@@ -2443,6 +2443,7 @@ body.layout-desktop .sidebar-macros {
 .etc-pan-row .etc-pan-slider {
     width: 100%;
     min-width: 0;
+    touch-action: none;
 }
 
 /* Marcação central C desenhada no próprio track, atrás do thumb. */
