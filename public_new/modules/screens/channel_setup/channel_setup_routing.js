@@ -90,73 +90,67 @@ window.renderRouting = function(chIdx) {
         }
     }
 
-    const getPanTrackHTML = (ch) => {
-        let panVal = 0;
+    const getPanValue = (ch) => {
         const stateRef = getChannelStateById(ch);
-        if (stateRef && stateRef.pan !== undefined) {
-            panVal = stateRef.pan;
-        }
+        return stateRef && stateRef.pan !== undefined ? stateRef.pan : 0;
+    };
 
-        const percent = ((panVal + 63) / 126) * 100;
-        let panClass = "pan-center";
-        if (panVal < 0) panClass = "pan-left";
-        if (panVal > 0) panClass = "pan-right";
+    // ST IN lógico 32-39 usa global 60-67 no servidor/desktop.
+    const getPanGlobalId = (logicCh) => {
+        if (logicCh >= 32 && logicCh <= 39) return 60 + (logicCh - 32);
+        return logicCh;
+    };
+
+    const isMobilePan = typeof layoutMode !== 'undefined' && layoutMode !== 'desktop';
+
+    const panChannels = [];
+    if (isMobilePan) {
+        panChannels.push(getPanGlobalId(primaryLogicCh));
+        if (isPaired && partnerLogicCh !== null) {
+            panChannels.push(getPanGlobalId(partnerLogicCh));
+        }
+    }
+
+    const renderPairedPanRow = (globalCh) => {
+        const label = typeof window.getChannelLabel === 'function'
+            ? window.getChannelLabel(globalCh)
+            : `CH ${globalCh + 1}`;
 
         return `
-            <div class="desk-pan-track" data-pan-ch="${ch}">
-                <div class="desk-pan-center-tick"></div>
-                <div class="desk-pan-thumb ${panClass}" style="left:${percent}%"></div>
+            <div class="etc-pan-row">
+                <span class="etc-pan-ch-label">${label}</span>
+                <input type="range" id="etcPanSl-${globalCh}" class="dyn-slider etc-pan-slider"
+                       min="-63" max="63" step="1" value="${getPanValue(globalCh)}"
+                       oninput="onMobilePanChange(event, ${globalCh})"
+                       onpointerup="onMobilePanTap(event, [${panChannels.join(',')}])">
             </div>
         `;
     };
 
-    let tracksHTML = getPanTrackHTML(primaryLogicCh);
-    if (isPaired && partnerLogicCh !== null) {
-        tracksHTML += getPanTrackHTML(partnerLogicCh);
-    }
-    const isMobilePan = typeof layoutMode !== 'undefined' && layoutMode !== 'desktop';
-    let etcPanVal = 0;
-    const etcPanStateRef = getChannelStateById(primaryLogicCh);
-    if (etcPanStateRef && etcPanStateRef.pan !== undefined) {
-        etcPanVal = etcPanStateRef.pan;
-    }
     const panSectionHTML = isMobilePan ? `
-        <div class="etc-pan-legacy">
-            <div style="flex: 1; min-width: 120px; display: flex; flex-direction: column;">
-                <p style="font-size: 10px; color: #666; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 15px;">Pan</p>
-                <div style="display: flex; flex-direction: column; gap: 12px; flex: 1;">
-                    <div style="background: #222; border: 1px solid #444; border-radius: 10px; padding: 18px; flex: 1; display: flex; align-items: center; justify-content: center;">
-                        <div class="desk-pan-indicator" id="pani-mobile-${chIdx}" style="flex: 1; max-width: 100%; background: transparent; border: none; box-shadow: none;"
-                            onwheel="handleWheelPan(event, ${primaryLogicCh}, ${isPaired ? partnerLogicCh : 'null'})"
-                            ondblclick="resetPan(event, ${primaryLogicCh}, ${isPaired ? partnerLogicCh : 'null'})"
-                            onpointerdown="startPanLongPress(event, ${primaryLogicCh}, ${isPaired ? partnerLogicCh : 'null'})"
-                            onpointermove="handlePanPointerMove(event)"
-                            onpointerup="stopPanLongPress(event)"
-                            onpointerleave="stopPanLongPress(event)"
-                            onpointercancel="stopPanLongPress(event)">
-                        <span class="desk-pan-l">L</span>
-                        <div class="desk-pan-tracks-container">
-                            ${tracksHTML}
-                        </div>
-                        <span class="desk-pan-r">R</span>
-                    </div>
-                </div>
-                </div>
-            </div>
-        </div>
         <div class="etc-pan-container">
             <p class="etc-pan-title">Pan</p>
             <div class="etc-pan-body">
                 <div class="etc-pan-box">
-                    <button type="button" class="etc-pan-reset" onclick="resetMobilePanToCenter('etcPanSl-${chIdx}', ${primaryLogicCh})">resetar</button>
-                    <div class="etc-pan">
-                        <div class="etc-pan-labels">
-                            <span>L</span>
-                            <span class="etc-pan-center">C</span>
-                            <span>R</span>
+                    <button type="button" class="etc-pan-reset"
+                            onclick="resetMobilePanPair([${panChannels.join(',')}])">resetar</button>
+                    ${panChannels.length > 1 ? `
+                        <div class="etc-pan-pair">
+                            ${panChannels.map(renderPairedPanRow).join('')}
                         </div>
-                        <input type="range" id="etcPanSl-${chIdx}" class="dyn-slider etc-pan-slider" min="-63" max="63" step="1" value="${etcPanVal}" oninput="onMobilePanChange(event, ${primaryLogicCh})" onpointerup="onMobilePanTap(event, 'etcPanSl-${chIdx}', ${primaryLogicCh})">
-                    </div>
+                    ` : `
+                        <div class="etc-pan">
+                            <div class="etc-pan-labels">
+                                <span>L</span>
+                                <span class="etc-pan-center">C</span>
+                                <span>R</span>
+                            </div>
+                            <input type="range" id="etcPanSl-${panChannels[0]}" class="dyn-slider etc-pan-slider"
+                                   min="-63" max="63" step="1" value="${getPanValue(panChannels[0])}"
+                                   oninput="onMobilePanChange(event, ${panChannels[0]})"
+                                   onpointerup="onMobilePanTap(event, [${panChannels[0]}])">
+                        </div>
+                    `}
                 </div>
             </div>
         </div>
@@ -266,17 +260,23 @@ window.onMobilePanChange = function(e, ch) {
     }
 };
 
-window.resetMobilePanToCenter = function(sliderId, ch) {
-    const el = document.getElementById(sliderId);
-    if (el) el.value = 0;
-    const state = getChannelStateById(ch);
-    if (state) state.pan = 0;
-    if (appReady && typeof socket !== 'undefined' && socket) {
-        socket.emit('setPan', { channel: ch, value: 0 });
-    }
+window.resetMobilePanPair = function(channels) {
+    if (!Array.isArray(channels)) channels = [channels];
+
+    channels.forEach((ch) => {
+        const el = document.getElementById(`etcPanSl-${ch}`);
+        if (el) el.value = 0;
+
+        const state = getChannelStateById(ch);
+        if (state) state.pan = 0;
+
+        if (appReady && typeof socket !== 'undefined' && socket) {
+            socket.emit('setPan', { channel: ch, value: 0 });
+        }
+    });
 };
 
-window.onMobilePanTap = function(e, sliderId, ch) {
+window.onMobilePanTap = function(e, channels) {
     const now = Date.now();
     if (now - mobilePanLastTapTime < 300) {
         if (mobilePanTapTimer) {
@@ -284,7 +284,7 @@ window.onMobilePanTap = function(e, sliderId, ch) {
             mobilePanTapTimer = null;
         }
         mobilePanLastTapTime = 0;
-        resetMobilePanToCenter(sliderId, ch);
+        window.resetMobilePanPair(channels);
         e.preventDefault();
         e.stopPropagation();
     } else {

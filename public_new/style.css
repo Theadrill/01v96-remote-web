@@ -2325,10 +2325,6 @@ body.layout-desktop .sidebar-macros {
 }
 
 /* ---- Novo PAN Mobile (slider horizontal estilo dyn) ---- */
-.etc-pan-legacy {
-    display: none;
-}
-
 .etc-pan-container {
     display: flex;
     flex-direction: column;
@@ -2404,12 +2400,62 @@ body.layout-desktop .sidebar-macros {
     color: #5cacee;
 }
 
+/* Thumb do PAN mobile 20% maior que o padrão (16x24 -> 19x29). */
 .etc-pan-slider.dyn-slider::-webkit-slider-thumb {
-    width: 16px;
+    width: 19px;
+    height: 29px;
+    margin-top: -11.5px;
 }
 
 .etc-pan-slider.dyn-slider::-moz-range-thumb {
-    width: 16px;
+    width: 19px;
+    height: 29px;
+}
+
+.etc-pan-pair {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 10px;
+}
+
+.etc-pan-row {
+    width: 100%;
+    min-height: 40px;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: center;
+    gap: 6px;
+}
+
+.etc-pan-ch-label {
+    flex: 0 0 auto;
+    font-size: 9px;
+    font-weight: 700;
+    color: #888;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+    white-space: nowrap;
+}
+
+.etc-pan-row .etc-pan-slider {
+    width: 100%;
+    min-width: 0;
+}
+
+/* Marcação central C desenhada no próprio track, atrás do thumb. */
+.etc-pan-row .etc-pan-slider::-webkit-slider-runnable-track {
+    background:
+        linear-gradient(#777, #777) center / 1px 100% no-repeat,
+        #333;
+}
+
+.etc-pan-row .etc-pan-slider::-moz-range-track {
+    background:
+        linear-gradient(#777, #777) center / 1px 100% no-repeat,
+        #333;
 }
 
 body.layout-desktop .sidebar .btn-macros {
