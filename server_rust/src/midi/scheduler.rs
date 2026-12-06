@@ -114,9 +114,20 @@ impl MidiScheduler {
         }
     }
 
-    pub async fn is_q2_empty(&self) -> bool {
-        let state = self.state.lock().await;
-        state.q2.is_empty()
+    /// Enfileira o lote completo de telemetria (`q2`) apenas se `q0`, `q1` e `q2` estiverem vazias.
+    /// Retorna `true` quando o lote foi aceito, evitando que um envio bloqueado por `q0`/`q1`
+    /// faça o caller aguardar um ciclo inteiro de renovação sem enviar.
+    pub async fn enqueue_q2_batch(&self, items: Vec<Vec<u8>>) -> bool {
+        if items.is_empty() {
+            return true;
+        }
+        let mut state = self.state.lock().await;
+        if state.q0.is_empty() && state.q1.is_empty() && state.q2.is_empty() {
+            state.q2.extend(items.into_iter().take(MAX_Q2_LEN));
+            true
+        } else {
+            false
+        }
     }
 
     fn extract_address(bytes: &[u8]) -> Option<String> {
@@ -238,6 +249,25 @@ mod tests {
 
         let st = scheduler.state.lock().await;
         assert_eq!(st.q2.len(), MAX_Q2_LEN);
+    }
+
+    #[tokio::test]
+    async fn test_enqueue_q2_batch_respects_q0_q1_priority() {
+        let engine = Arc::new(Mutex::new(super::super::MidiEngine::new()));
+        let output = super::super::MidiOutput::Local(engine);
+        let sync_counter = Arc::new(super::super::SyncCounter::new());
+        let scheduler = MidiScheduler::new(10, output, sync_counter);
+
+        scheduler.enqueue(vec![0xF0, 0x01, 0xF7], 0).await;
+        assert!(!scheduler.enqueue_q2_batch(vec![vec![0xF0, 0x02, 0xF7]]).await);
+
+        scheduler.clear(Some(0)).await;
+        assert!(scheduler.enqueue_q2_batch(vec![vec![0xF0, 0x02, 0xF7], vec![0xF0, 0x03, 0xF7]]).await);
+        // Não sobrepõe enquanto q2 ainda tem itens pendentes
+        assert!(!scheduler.enqueue_q2_batch(vec![vec![0xF0, 0x04, 0xF7]]).await);
+
+        let st = scheduler.state.lock().await;
+        assert_eq!(st.q2.len(), 2);
     }
 
     #[tokio::test]

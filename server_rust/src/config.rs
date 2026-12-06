@@ -353,7 +353,7 @@ impl AppConfig {
             meter_fps_mobile: 30,
             watchdog_normal_ms: 5000,
             watchdog_sync_ms: 20000,
-            meter_poll_interval_ms: 33,
+            meter_poll_interval_ms: 6000,
             sync_chunk_size: default_sync_chunk_size(),
             sync_chunk_delay_ms: default_sync_chunk_delay_ms(),
             wasm_throttle_ms: default_wasm_throttle_ms(),

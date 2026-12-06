@@ -411,7 +411,7 @@
             if (typeof socket !== 'undefined' && socket.emit) {
                 socket.emit('requestFxMeters');
             }
-        }, 120);
+        }, 6000);
     }
 
     function stopMeterPolling() {

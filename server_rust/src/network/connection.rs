@@ -280,72 +280,82 @@ impl ConnectionManager {
         self.reset_input_meter_detection();
 
         let this = self.clone();
-        let interval_ms = self.config.meter_poll_interval_ms;
+        let interval_ms = self.config.meter_poll_interval_ms.max(33);
+        let fallback_timeout_ms = input_meter_fallback_timeout_ms(interval_ms);
 
         let handle = tokio::spawn(async move {
-            let mut interval = tokio::time::interval(std::time::Duration::from_millis(interval_ms));
-            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            // Watchdog desacoplado do timer dos meters para manter detecção ágil (~500ms)
+            // mesmo com renovação espaçada (ex.: 6000ms no padrão Studio Manager).
+            let mut watchdog_interval =
+                tokio::time::interval(std::time::Duration::from_millis(500));
+            watchdog_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             let mut was_ready = false;
-            let mut cycle: usize = 0;
+            let mut next_meter_at = tokio::time::Instant::now();
 
             loop {
-                interval.tick().await;
-
-                if !this.is_connected() {
-                    break;
-                }
-
-                if !this.config.remote_midi {
-                    let expired = {
-                        let timeout = if this.sync_manager.is_busy() {
-                            this.config.watchdog_sync_ms
-                        } else {
-                            this.config.watchdog_normal_ms
-                        };
-                        let last = this.last_activity.lock().unwrap();
-                        Self::now_ms() - *last > timeout
-                    };
-                    if expired {
-                        warn!("⚠️ Watchdog: Timeout de conexao. Mesa parou de responder.");
-                        warn!("🔄 Watchdog: Solicitando reinicio completo do servidor...");
-                        let _ = this.shutdown_tx.try_send(());
-                        break;
-                    }
-                }
-
-                if !this.sync_manager.is_ready() || this.sync_manager.is_syncing() {
+                let meters_allowed =
+                    this.sync_manager.is_ready() && !this.sync_manager.is_syncing();
+                if !meters_allowed {
                     was_ready = false;
-                    continue;
-                }
-
-                if !was_ready {
+                } else if !was_ready {
                     was_ready = true;
                     this.last_input_meter_ms
                         .store(Self::now_ms(), Ordering::SeqCst);
+                    next_meter_at = tokio::time::Instant::now();
                 }
 
-                if !this.scheduler.is_q2_empty().await {
-                    continue;
-                }
+                tokio::select! {
+                    _ = watchdog_interval.tick() => {
+                        if !this.is_connected() {
+                            break;
+                        }
 
-                let mut detected = this.detected_input_meter_section.load(Ordering::SeqCst);
-                if detected != 0 {
-                    let last_ms = this.last_input_meter_ms.load(Ordering::SeqCst);
-                    let now = Self::now_ms();
-                    if should_fallback_input_meter(detected, last_ms, now) {
-                        warn!(
-                            "⚠️ [METERS] Sem resposta de input meter (section={}) há >{}ms — voltando ao modo descoberta",
-                            detected, INPUT_METER_FALLBACK_TIMEOUT_MS
-                        );
-                        this.detected_input_meter_section.store(0, Ordering::SeqCst);
-                        detected = 0;
+                        if !this.config.remote_midi {
+                            let expired = {
+                                let timeout = if this.sync_manager.is_busy() {
+                                    this.config.watchdog_sync_ms
+                                } else {
+                                    this.config.watchdog_normal_ms
+                                };
+                                let last = this.last_activity.lock().unwrap();
+                                Self::now_ms() - *last > timeout
+                            };
+                            if expired {
+                                warn!("⚠️ Watchdog: Timeout de conexao. Mesa parou de responder.");
+                                warn!("🔄 Watchdog: Solicitando reinicio completo do servidor...");
+                                let _ = this.shutdown_tx.try_send(());
+                                break;
+                            }
+                        }
                     }
-                }
+                    _ = tokio::time::sleep_until(next_meter_at), if meters_allowed => {
+                        if !this.is_connected() {
+                            break;
+                        }
 
-                let batch = build_meter_batch(detected, cycle);
-                cycle = cycle.wrapping_add(1);
-                for pkt in batch {
-                    this.scheduler.enqueue(pkt, 2).await;
+                        let mut detected = this.detected_input_meter_section.load(Ordering::SeqCst);
+                        if detected != 0 {
+                            let last_ms = this.last_input_meter_ms.load(Ordering::SeqCst);
+                            let now = Self::now_ms();
+                            if should_fallback_input_meter(detected, last_ms, now, fallback_timeout_ms) {
+                                warn!(
+                                    "⚠️ [METERS] Sem resposta de input meter (section={}) há >{}ms — voltando ao modo descoberta",
+                                    detected, fallback_timeout_ms
+                                );
+                                this.detected_input_meter_section.store(0, Ordering::SeqCst);
+                                detected = 0;
+                            }
+                        }
+
+                        let batch = build_meter_batch(detected);
+                        if this.scheduler.enqueue_q2_batch(batch).await {
+                            next_meter_at = tokio::time::Instant::now()
+                                + std::time::Duration::from_millis(interval_ms);
+                        } else {
+                            next_meter_at = tokio::time::Instant::now()
+                                + std::time::Duration::from_millis(100);
+                        }
+                    }
                 }
             }
         });
@@ -520,7 +530,7 @@ impl ConnectionManager {
                 .is_ok()
             {
                 info!(
-                    "🎯 [METERS] Input meter section detectada: {} (modo prioritário ~30 FPS ativo)",
+                    "🎯 [METERS] Input meter section detectada: {} (modo assinatura leve ativo)",
                     sec
                 );
             }
@@ -541,7 +551,16 @@ impl ConnectionManager {
     }
 }
 
-const INPUT_METER_FALLBACK_TIMEOUT_MS: u64 = 2000;
+const MIN_INPUT_METER_FALLBACK_TIMEOUT_MS: u64 = 2000;
+
+/// Calcula o timeout de fallback proporcional ao intervalo de renovação dos meters,
+/// exigindo mais de 2 ciclos consecutivos sem resposta antes de voltar à descoberta.
+fn input_meter_fallback_timeout_ms(interval_ms: u64) -> u64 {
+    interval_ms
+        .saturating_mul(2)
+        .saturating_add(MIN_INPUT_METER_FALLBACK_TIMEOUT_MS)
+        .max(MIN_INPUT_METER_FALLBACK_TIMEOUT_MS)
+}
 
 /// Extrai o byte `section` apenas se o pacote for inequivocamente um meter de Inputs 1-32
 /// da família Yamaha 01V96 (section 13, 26 ou 127; group 33; element 0; param 0; channel 0; len > 20).
@@ -561,21 +580,27 @@ fn detect_input_meter_section(packet: &[u8]) -> Option<u8> {
 
 /// Retorna `true` se o modo otimizado ficou sem resposta de Input meter por mais que o timeout
 /// configurado, exigindo retorno automático ao modo descoberta.
-fn should_fallback_input_meter(detected_section: u8, last_input_meter_ms: u64, now_ms: u64) -> bool {
+fn should_fallback_input_meter(
+    detected_section: u8,
+    last_input_meter_ms: u64,
+    now_ms: u64,
+    timeout_ms: u64,
+) -> bool {
     detected_section != 0
         && last_input_meter_ms > 0
-        && now_ms.saturating_sub(last_input_meter_ms) > INPUT_METER_FALLBACK_TIMEOUT_MS
+        && now_ms.saturating_sub(last_input_meter_ms) > timeout_ms
 }
 
-/// Monta o lote determinístico de pedidos de meter para uma rodada.
-/// - Modo otimizado (`detected_section` ∈ {13, 26, 127}): 4 pacotes (Master + Inputs 1-32 + 2 Tier 2 alternados).
+/// Monta o lote determinístico de pedidos de meter para renovação periódica.
+/// - Modo otimizado (`detected_section` ∈ {13, 26, 127}): 6 pacotes completos dos bancos reais
+///   (Master + Inputs 1-32 + Bus 1-8 + Aux 1-8 + ST IN 1-4 + FX Returns 1-4), evitando que
+///   a alternância deixe algum banco expirar o streaming nativo da 01V96 em intervalos de ~6s.
 /// - Modo descoberta (`0` ou qualquer valor fora da whitelist): 8 pacotes completos (com `13` primeiro).
-fn build_meter_batch(detected_section: u8, cycle: usize) -> Vec<Vec<u8>> {
+fn build_meter_batch(detected_section: u8) -> Vec<Vec<u8>> {
     match detected_section {
-        13 | 26 | 127 => {
-            let mut batch = Vec::with_capacity(4);
-            batch.push(midi::master_meter::MasterMeter::build_request());
-            batch.push(vec![
+        13 | 26 | 127 => vec![
+            midi::master_meter::MasterMeter::build_request(),
+            vec![
                 240,
                 67,
                 48,
@@ -588,16 +613,12 @@ fn build_meter_batch(detected_section: u8, cycle: usize) -> Vec<Vec<u8>> {
                 0,
                 32,
                 247,
-            ]); // Inputs 1-32 (section validada)
-            if cycle % 2 == 0 {
-                batch.push(vec![240, 67, 48, 62, 13, 33, 1, 0, 0, 0, 16, 247]); // Bus 1-8
-                batch.push(vec![240, 67, 48, 62, 13, 33, 2, 0, 0, 0, 16, 247]); // Aux 1-8
-            } else {
-                batch.push(vec![240, 67, 48, 62, 13, 33, 0, 0, 32, 0, 16, 247]); // ST IN 1-4 L/R
-                batch.push(vec![240, 67, 48, 62, 13, 33, 0, 5, 32, 0, 16, 247]); // FX Returns 1-4 L/R
-            }
-            batch
-        }
+            ], // Inputs 1-32 (section validada)
+            vec![240, 67, 48, 62, 13, 33, 1, 0, 0, 0, 16, 247], // Bus 1-8
+            vec![240, 67, 48, 62, 13, 33, 2, 0, 0, 0, 16, 247], // Aux 1-8
+            vec![240, 67, 48, 62, 13, 33, 0, 0, 32, 0, 16, 247], // ST IN 1-4 L/R
+            vec![240, 67, 48, 62, 13, 33, 0, 5, 32, 0, 16, 247], // FX Returns 1-4 L/R
+        ],
         _ => vec![
             midi::master_meter::MasterMeter::build_request(),
             vec![240, 67, 48, 62, 13, 33, 0, 0, 0, 0, 32, 247], // Inputs 1-32 (01V96 nativo primeiro)
@@ -617,7 +638,7 @@ mod tests {
 
     #[test]
     fn test_discovery_mode_sends_all_8_packets_with_section_13_first() {
-        let batch = build_meter_batch(0, 0);
+        let batch = build_meter_batch(0);
         assert_eq!(batch.len(), 8);
         assert_eq!(batch[0], midi::master_meter::MasterMeter::build_request());
         assert_eq!(batch[1][4], 13);
@@ -628,33 +649,30 @@ mod tests {
     #[test]
     fn test_invalid_section_falls_back_to_discovery_mode() {
         for invalid in [1u8, 12, 99, 255] {
-            let batch = build_meter_batch(invalid, 0);
-            assert_eq!(batch.len(), 8, "invalid section {} must fallback to 8 packets", invalid);
+            let batch = build_meter_batch(invalid);
+            assert_eq!(
+                batch.len(),
+                8,
+                "invalid section {} must fallback to 8 packets",
+                invalid
+            );
         }
     }
 
     #[test]
-    fn test_optimized_mode_alternates_tier2_and_preserves_tier1() {
+    fn test_optimized_mode_includes_all_6_meter_banks() {
         for sec in [13u8, 26, 127] {
-            let even = build_meter_batch(sec, 0);
-            let odd = build_meter_batch(sec, 1);
+            let batch = build_meter_batch(sec);
+            assert_eq!(batch.len(), 6);
 
-            assert_eq!(even.len(), 4);
-            assert_eq!(odd.len(), 4);
-
-            // Tier 1 em toda rodada: Master + Inputs com a section validada
-            assert_eq!(even[0], midi::master_meter::MasterMeter::build_request());
-            assert_eq!(odd[0], midi::master_meter::MasterMeter::build_request());
-            assert_eq!(even[1], vec![240, 67, 48, 62, sec, 33, 0, 0, 0, 0, 32, 247]);
-            assert_eq!(odd[1], vec![240, 67, 48, 62, sec, 33, 0, 0, 0, 0, 32, 247]);
-
-            // Tier 2 alternado: par = Bus + Aux; ímpar = ST IN + FX Returns
-            assert_eq!(even[2][6], 1); // Bus
-            assert_eq!(even[3][6], 2); // Aux
-            assert_eq!(odd[2][8], 32); // ST IN (param=0, ch=32)
-            assert_eq!(odd[2][7], 0);
-            assert_eq!(odd[3][8], 32); // FX Returns (param=5, ch=32)
-            assert_eq!(odd[3][7], 5);
+            assert_eq!(batch[0], midi::master_meter::MasterMeter::build_request());
+            assert_eq!(batch[1], vec![240, 67, 48, 62, sec, 33, 0, 0, 0, 0, 32, 247]);
+            assert_eq!(batch[2][6], 1); // Bus 1-8
+            assert_eq!(batch[3][6], 2); // Aux 1-8
+            assert_eq!(batch[4][8], 32); // ST IN (param=0, ch=32)
+            assert_eq!(batch[4][7], 0);
+            assert_eq!(batch[5][8], 32); // FX Returns (param=5, ch=32)
+            assert_eq!(batch[5][7], 5);
         }
     }
 
@@ -688,10 +706,13 @@ mod tests {
     }
 
     #[test]
-    fn test_auto_healing_fallback_timeout() {
-        assert!(!should_fallback_input_meter(0, 1000, 5000));
-        assert!(!should_fallback_input_meter(13, 0, 5000));
-        assert!(!should_fallback_input_meter(13, 1000, 3000)); // exatamente 2000ms não dispara
-        assert!(should_fallback_input_meter(13, 1000, 3001)); // > 2000ms dispara fallback
+    fn test_auto_healing_fallback_timeout_scales_with_interval() {
+        assert_eq!(input_meter_fallback_timeout_ms(33), 2066);
+        assert_eq!(input_meter_fallback_timeout_ms(6000), 14000);
+
+        assert!(!should_fallback_input_meter(0, 1000, 20000, 14000));
+        assert!(!should_fallback_input_meter(13, 0, 20000, 14000));
+        assert!(!should_fallback_input_meter(13, 1000, 15000, 14000)); // exatamente 14000ms não dispara
+        assert!(should_fallback_input_meter(13, 1000, 15001, 14000)); // > 14000ms dispara fallback
     }
 }
