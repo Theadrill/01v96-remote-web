@@ -43,7 +43,7 @@ class SocketProxy {
             this._listeners.set(event, new Set());
         }
         this._listeners.get(event).add({ fn, once: false });
-        if (this._rawSocket) {
+        if (this._rawSocket && event !== 'connect' && event !== 'disconnect' && event !== 'connect_error') {
             this._bindRawEvent(event);
         }
         return this;
@@ -55,7 +55,7 @@ class SocketProxy {
             this._listeners.set(event, new Set());
         }
         this._listeners.get(event).add({ fn, once: true });
-        if (this._rawSocket) {
+        if (this._rawSocket && event !== 'connect' && event !== 'disconnect' && event !== 'connect_error') {
             this._bindRawEvent(event);
         }
         return this;

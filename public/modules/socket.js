@@ -114,7 +114,7 @@ function applySetupStatus(data) {
 // (no boot, em reconexões, e se o módulo carregar após o socket já estar conectado).
 function requestSetupStatus() {
     if (typeof socket !== 'undefined' && socket.connected) {
-        socket.emit('checkSetupStatus');
+        socket.emit('checkSetupStatus', {});
         const view = (typeof outsMode !== 'undefined' && outsMode) ? 'outs' : 'ins';
         socket.emit('set_active_view', { view: view });
         // --- Sincronização de FX (Memória do Servidor) ---

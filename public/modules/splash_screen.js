@@ -134,7 +134,7 @@ window.retryServerConnection = function () {
 
     if (typeof socket !== 'undefined') {
         if (socket.connected) {
-            socket.emit('checkSetupStatus');
+            socket.emit('checkSetupStatus', {});
         } else if (typeof socket.connect === 'function') {
             socket.connect();
         }

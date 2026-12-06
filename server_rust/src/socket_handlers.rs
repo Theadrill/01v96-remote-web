@@ -2240,7 +2240,7 @@ pub fn register_handlers(
         // --- CHECK SETUP STATUS ---
         socket.on(
             "checkSetupStatus",
-            move |socket: SocketRef, _data: Data<serde_json::Value>| async move {
+            move |socket: SocketRef| async move {
                 let status = crate::env_config::detect_env_status();
                 let _ = socket.emit(
                     "setupStatus",
