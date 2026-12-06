@@ -437,8 +437,20 @@ window.toggleGlobalNameEditor = function () {
     }
 };
 
+let _nameEditorTargetChannel = null;
+
+window.closeNameEditor = function () {
+    _nameEditorTargetChannel = null;
+    const vkWrap = document.getElementById('nameEditorVkWrap');
+    if (vkWrap) vkWrap.classList.add('is-hidden');
+    const modal = document.getElementById('nameEditorModal');
+    if (modal) modal.style.display = 'none';
+};
+
 window.removeCustomName = function () {
-    const ch = activeConfigChannel;
+    const ch = (_nameEditorTargetChannel !== null && _nameEditorTargetChannel !== undefined)
+        ? _nameEditorTargetChannel
+        : activeConfigChannel;
     if (ch === null) return;
     // Remove tudo (Global + Custom da cena), independente do checkbox selecionado,
     // voltando para o nome padrão físico da mesa.
@@ -461,14 +473,15 @@ window.removeCustomName = function () {
     if (typeof window.updateNameUI === 'function') {
         window.updateNameUI(ch, fallbackName);
     }
-    var _vkW2 = document.getElementById('nameEditorVkWrap');
-    if (_vkW2) _vkW2.classList.add('is-hidden');
-    document.getElementById('nameEditorModal').style.display = 'none';
+    window.closeNameEditor();
 };
 
-window.openNameEditor = function () {
-    const ch = activeConfigChannel;
-    if (ch === null) return;
+window.openNameEditor = function (targetChannel) {
+    const ch = (targetChannel !== undefined && targetChannel !== null)
+        ? targetChannel
+        : activeConfigChannel;
+    if (ch === null || ch === undefined) return;
+    _nameEditorTargetChannel = ch;
 
     const resolvedObj = window.resolvedNames && window.resolvedNames[ch];
     const chState = typeof getChannelStateById === 'function' ? getChannelStateById(ch) : null;
@@ -550,8 +563,10 @@ window.autoScaleTitle = function () {
 };
 
 window.saveChannelName = function () {
-    const ch = activeConfigChannel;
-    if (ch === null) return;
+    const ch = (_nameEditorTargetChannel !== null && _nameEditorTargetChannel !== undefined)
+        ? _nameEditorTargetChannel
+        : activeConfigChannel;
+    if (ch === null || ch === undefined) return;
 
     const input = document.getElementById('inputChName');
     const isCustom = document.getElementById('chkCustomName').checked;
@@ -591,9 +606,7 @@ window.saveChannelName = function () {
         }
     }
 
-    var _vkW3 = document.getElementById('nameEditorVkWrap');
-    if (_vkW3) _vkW3.classList.add('is-hidden');
-    document.getElementById('nameEditorModal').style.display = 'none';
+    window.closeNameEditor();
 };
 
 // Listener imediato para capturar estado inicial antes do load completo
@@ -620,10 +633,9 @@ window.addEventListener('click', (e) => {
     let closedAny = false;
     if (e.target.classList.contains('modal-overlay')) {
         if (e.target.id === 'nameEditorModal') {
-            var _vkWo = document.getElementById('nameEditorVkWrap');
-            if (_vkWo) _vkWo.classList.add('is-hidden');
-        }
-        if (e.target.id === 'routingOverviewModal' && typeof closeRoutingOverviewModal === 'function') {
+            window.closeNameEditor();
+            closedAny = true;
+        } else if (e.target.id === 'routingOverviewModal' && typeof closeRoutingOverviewModal === 'function') {
             closeRoutingOverviewModal();
         } else if (e.target.id === 'assignSceneModal' && typeof closeAssignSceneModal === 'function') {
             closeAssignSceneModal();
@@ -679,8 +691,8 @@ window.addEventListener('click', (e) => {
 
     function closeTopmostModal(topmost) {
         if (topmost.id === 'nameEditorModal') {
-            var _vkWc = document.getElementById('nameEditorVkWrap');
-            if (_vkWc) _vkWc.classList.add('is-hidden');
+            window.closeNameEditor();
+            return;
         }
         if (topmost.id === 'routingOverviewModal' && typeof closeRoutingOverviewModal === 'function') {
             closeRoutingOverviewModal();

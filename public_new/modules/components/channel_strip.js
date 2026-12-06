@@ -125,6 +125,10 @@ class ChannelStrip {
 
         wrapper.dataset.id = cfg.id;
         wrapper.dataset.ch = isMaster ? 'master' : (cfg.evtCh !== undefined && cfg.evtCh !== null ? cfg.evtCh : cfg.id);
+        const actionTarget = this._getActionTarget();
+        if (actionTarget !== undefined && actionTarget !== null && !isMacro && !isVolumeGeral) {
+            wrapper.dataset.actionCh = String(actionTarget);
+        }
         if (cfg.partnerId !== undefined && cfg.partnerId !== null) {
             wrapper.dataset.partnerCh = cfg.partnerId;
         }
@@ -845,23 +849,34 @@ class ChannelStrip {
         }
 
         // 16. Long-Press Mobile no Card, Header e Área do Trilho do Fader (Travar/Renomear)
-        if (this.config.layout === 'mobile') {
+        const isMacroCard = this.config.mode === 'macro' ||
+            this.config.mode === 'macro_aux' ||
+            this.config.mode === 'macro_musician' ||
+            (this.config.type && this.config.type.startsWith('macro')) ||
+            this.config.isVolumeGeral === true;
+
+        if (this.config.layout === 'mobile' && !isMacroCard) {
             const openModal = () => {
+                const actionTarget = this._getActionTarget();
                 if (typeof ChannelLock !== 'undefined' && typeof ChannelLock.openActionsModal === 'function') {
-                    ChannelLock.openActionsModal(this.config.evtCh);
+                    ChannelLock.openActionsModal(actionTarget);
                 } else if (typeof window.openChannelActionsModal === 'function') {
-                    const lockId = typeof window.getChannelLockId === 'function' ? window.getChannelLockId(this.config.evtCh) : null;
+                    const lockId = typeof window.getChannelLockId === 'function' ? window.getChannelLockId(actionTarget) : null;
                     if (lockId) window.openChannelActionsModal(lockId);
                 }
             };
 
-            const targets = [
+            const rawTargets = [
                 els.headerNum,
                 els.nameDisplay,
                 this.element.querySelector('.mobile-card-header'),
                 els.faderArea,
                 els.faderRail
             ].filter(Boolean);
+
+            const targets = Array.from(new Set(rawTargets)).filter(
+                (t, _, arr) => !arr.some(other => other !== t && other.contains(t))
+            );
 
             targets.forEach(target => {
                 this._bindGesture(target, openModal, null);
@@ -1408,6 +1423,8 @@ class ChannelStrip {
         let startY = 0;
         let lastTap = 0;
         let active = false;
+        let suppressNextClick = false;
+        let suppressClickResetTimer = null;
 
         const isThumbEvent = (target) => {
             if (!target) return false;
@@ -1416,6 +1433,12 @@ class ChannelStrip {
 
         const onStart = (clientX, clientY, target) => {
             if (isThumbEvent(target)) return;
+
+            suppressNextClick = false;
+            if (suppressClickResetTimer) {
+                clearTimeout(suppressClickResetTimer);
+                suppressClickResetTimer = null;
+            }
 
             startX = clientX;
             startY = clientY;
@@ -1437,6 +1460,12 @@ class ChannelStrip {
                     timer = null;
                     if (active) {
                         active = false;
+                        suppressNextClick = true;
+                        if (suppressClickResetTimer) clearTimeout(suppressClickResetTimer);
+                        suppressClickResetTimer = setTimeout(() => {
+                            suppressNextClick = false;
+                            suppressClickResetTimer = null;
+                        }, 800);
                         onLongPress();
                     }
                 }, 500);
@@ -1500,12 +1529,35 @@ class ChannelStrip {
             if (e.pointerType === 'touch') return;
             onEnd();
         });
+
+        el.addEventListener('click', (e) => {
+            if (!suppressNextClick) return;
+            suppressNextClick = false;
+            if (suppressClickResetTimer) {
+                clearTimeout(suppressClickResetTimer);
+                suppressClickResetTimer = null;
+            }
+            e.preventDefault();
+            e.stopImmediatePropagation();
+        }, true);
     }
 
     /**
      * Configura os eventos e gestos no overlay de travamento (Desktop vs Mobile)
      * @private
      */
+    _getActionTarget() {
+        const cfg = this.config;
+        if (cfg.actionTarget !== undefined && cfg.actionTarget !== null) return cfg.actionTarget;
+        if (cfg.type === 'aux_send') {
+            const auxNum = typeof cfg.id === 'number'
+                ? cfg.id
+                : (typeof cfg.id === 'string' && cfg.id.startsWith('aux_') ? parseInt(cfg.id.slice(4), 10) : NaN);
+            if (!isNaN(auxNum) && auxNum >= 1 && auxNum <= 8) return 35 + auxNum;
+        }
+        return cfg.evtCh;
+    }
+
     _bindLockOverlayInteraction(overlay) {
         if (!overlay) return;
 
@@ -1514,21 +1566,23 @@ class ChannelStrip {
             badge.addEventListener('click', (e) => {
                 e.preventDefault();
                 e.stopPropagation();
+                const actionTarget = this._getActionTarget();
                 if (typeof ChannelLock !== 'undefined' && typeof ChannelLock.toggleLock === 'function') {
-                    ChannelLock.toggleLock(this.config.evtCh);
+                    ChannelLock.toggleLock(actionTarget);
                 } else if (typeof window.confirmToggleChannelLock === 'function') {
-                    const lockId = typeof window.getChannelLockId === 'function' ? window.getChannelLockId(this.config.evtCh) : null;
+                    const lockId = typeof window.getChannelLockId === 'function' ? window.getChannelLockId(actionTarget) : null;
                     if (lockId) window.confirmToggleChannelLock(lockId);
                 }
-                this._emitEvent('lock_click', { channel: this.config.evtCh });
+                this._emitEvent('lock_click', { channel: actionTarget });
             });
         } else {
             // SOMENTE MOBILE: Long-Press (> 500ms) e Double-Tap (<= 350ms) para exibir o modal de opções
             const openModal = () => {
+                const actionTarget = this._getActionTarget();
                 if (typeof ChannelLock !== 'undefined' && typeof ChannelLock.openActionsModal === 'function') {
-                    ChannelLock.openActionsModal(this.config.evtCh);
+                    ChannelLock.openActionsModal(actionTarget);
                 } else if (typeof window.openChannelActionsModal === 'function') {
-                    const lockId = typeof window.getChannelLockId === 'function' ? window.getChannelLockId(this.config.evtCh) : null;
+                    const lockId = typeof window.getChannelLockId === 'function' ? window.getChannelLockId(actionTarget) : null;
                     if (lockId) window.openChannelActionsModal(lockId);
                 }
             };

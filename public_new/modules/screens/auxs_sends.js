@@ -314,8 +314,9 @@ var AuxSendsView = (function () {
                 var colorBand = isPaired ? 'paired_green' : (i < 16 ? 'blue' : 'green');
 
                 var strip = new ChannelStrip({
-                    id: i,
+                    id: 'mixsend_' + i,
                     evtCh: `${i}, ${auxIdx}`,
+                    actionTarget: i,
                     chNumber: baseTitle,
                     name: chName,
                     type: isPaired ? 'input_paired' : 'input',
@@ -385,8 +386,9 @@ var AuxSendsView = (function () {
                 var patchTextA = _getPatchText(ch, false, a);
 
                 var stripA = new ChannelStrip({
-                    id: a,
+                    id: 'aux_' + a,
                     evtCh: `${ch}, ${a}`,
+                    actionTarget: 35 + a,
                     chNumber: baseTitleA,
                     name: auxNameA,
                     type: 'aux_send',
@@ -574,7 +576,7 @@ var AuxSendsView = (function () {
         if (_activeChannel >= 36 && _activeChannel <= 43) {
             var strip = _strips[ch];
             if (strip) strip.setName(name);
-        } else if (_activeChannel === ch) {
+        } else if (_activeChannel >= 0 && _activeChannel <= 31) {
             // Em modo canal (0-31), os strips são os 8 auxiliares (1-8)
             // Se o nome de um dos auxiliares mudou (36..43 -> auxIdx 1..8):
             if (typeof ch === 'number' && ch >= 36 && ch <= 43) {

@@ -587,7 +587,7 @@
             <div class="inline-style-30">
                 <button class="btn-connect inline-style-31" onclick="saveChannelName()">SALVAR</button>
                 <button class="btn-close inline-style-31"
-                    onclick="document.getElementById('nameEditorModal').style.display='none'">CANCELAR</button>
+                    onclick="if (typeof closeNameEditor === 'function') closeNameEditor(); else document.getElementById('nameEditorModal').style.display='none'">CANCELAR</button>
             </div>
         </div>
     </div>
@@ -1538,7 +1538,7 @@
     <script src="modules/services/socket.js?v=9"></script>
     <script src="modules/services/monitoring.js?v=1"></script>
     <script src="modules/services/patch_registry.js"></script>
-    <script src="modules/services/channel_lock.js"></script>
+    <script src="modules/services/channel_lock.js?v=3"></script>
     <script src="modules/services/copy_paste.js"></script>
     <script src="modules/services/theme-engine.js?v=2"></script>
     <script src="modules/services/theme-manager.js"></script>
@@ -1548,7 +1548,7 @@
     <script src="modules/components/modals/virtual-keyboard.js"></script>
     <script src="modules/components/modals/bubble-modal.js"></script>
     <script src="modules/components/modals/color-picker.js"></script>
-    <script src="modules/components/channel_strip.js?v=25"></script>
+    <script src="modules/components/channel_strip.js?v=27"></script>
     <script src="modules/components/macro_fader.js?v=1"></script>
     <script src="modules/components/volume_geral.js?v=2"></script>
     <script src="modules/components/eq.js?v=7"></script>
@@ -1558,7 +1558,7 @@
     <script src="modules/components/dynamics.js"></script>
     <script src="modules/components/inserts.js?v=1"></script>
     <script src="modules/components/routing.js?v=11"></script>
-    <script src="modules/components/sidebar.js?v=14"></script>
+    <script src="modules/components/sidebar.js?v=15"></script>
     <script src="modules/components/search.js?v=4"></script>
     <script src="modules/components/connection_manager.js"></script>
     <script src="modules/components/theme-editor.js"></script>
@@ -1580,7 +1580,7 @@
     <!-- CAMADA 4: Controladores de Telas / Visões -->
     <script src="modules/screens/main_view.js?v=1"></script>
     <script src="modules/screens/outs_view.js?v=1"></script>
-    <script src="modules/screens/auxs_sends.js?v=2"></script>
+    <script src="modules/screens/auxs_sends.js?v=4"></script>
     <script src="modules/screens/routing_overview.js"></script>
     <script src="modules/screens/scene_grid.js"></script>
     <script src="modules/screens/custom_scenes.js?v=4"></script>

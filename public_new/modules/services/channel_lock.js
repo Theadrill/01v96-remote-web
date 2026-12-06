@@ -176,8 +176,17 @@
 
         const isLocked = window.lockedChannels && window.lockedChannels.includes(normalizedLockId);
         const chId = getChannelIdFromLockId(normalizedLockId);
+        const inChannelConfig = (typeof activeConfigChannel !== 'undefined' && activeConfigChannel !== null);
 
-        const config = {
+        const config = inChannelConfig ? {
+            title: `RENOMEAR — ${normalizedLockId}`,
+            message: `Deseja editar o nome de <strong>${normalizedLockId}</strong>?`,
+            type: 'info',
+            buttons: [
+                { label: 'RENOMEAR CANAL', type: 'primary', action: 'rename' },
+                { label: 'CANCELAR', type: 'secondary', action: 'cancel' }
+            ]
+        } : {
             title: isLocked ? `DESTRAVAR / RENOMEAR — ${normalizedLockId}` : `TRAVAR / RENOMEAR — ${normalizedLockId}`,
             message: isLocked
                 ? `O canal <strong>${normalizedLockId}</strong> está <strong>TRAVADO</strong> neste aplicativo. Escolha uma ação:`
@@ -207,22 +216,8 @@
         const chId = getChannelIdFromLockId(lockId);
         if (chId === null) return;
 
-        activeConfigChannel = chId;
         if (typeof window.openNameEditor === 'function') {
-            window.openNameEditor();
-        }
-
-        // Limpa o estado de config ao fechar o editor de nome,
-        // evitando efeitos colaterais na tela principal.
-        const modal = document.getElementById('nameEditorModal');
-        if (modal && typeof MutationObserver !== 'undefined') {
-            const obs = new MutationObserver(function () {
-                if (modal.style.display === 'none' || modal.style.display === '') {
-                    activeConfigChannel = null;
-                    obs.disconnect();
-                }
-            });
-            obs.observe(modal, { attributes: true, attributeFilter: ['style'] });
+            window.openNameEditor(chId);
         }
     }
 
@@ -365,7 +360,14 @@
         // 3. Atualiza wrappers DOM
         const cards = document.querySelectorAll('.channel-strip-wrapper, .fader-card, .fader-card-desktop');
         cards.forEach(card => {
-            const dataCh = card.getAttribute('data-ch');
+            if (card.closest('.aux-sends-area, #miniFaderContext')) {
+                card.classList.remove('is-locked', 'channel-locked');
+                return;
+            }
+            const cardType = card.getAttribute('data-type') || '';
+            if (cardType.startsWith('macro')) return;
+            const actionCh = card.getAttribute('data-action-ch');
+            const dataCh = (actionCh !== null && actionCh !== '') ? actionCh : card.getAttribute('data-ch');
             if (!dataCh) return;
             const lockId = getLockIdForDataCh(dataCh);
             const isLocked = !!(lockId && lockedList.includes(lockId));
