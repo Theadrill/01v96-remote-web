@@ -58,8 +58,42 @@ window.stopDynNudge = function() {
     }
 };
 
-const GR_METER_RENEW_INTERVAL_MS = 6000;
+const DEFAULT_GR_METER_RENEW_INTERVAL_MS = 6000;
 let grPollingInterval = null;
+let grPollingChannel = null;
+let grPollingIntervalMs = null;
+
+function getDynamicsMeterPollIntervalMs() {
+    const raw = window.meterPollConfig && window.meterPollConfig.dynamics;
+    const num = Number(raw);
+    return Number.isFinite(num) && num > 0
+        ? Math.max(50, Math.round(num))
+        : DEFAULT_GR_METER_RENEW_INTERVAL_MS;
+}
+
+function emitDynamicsRequest(ch, metersOnly) {
+    if (typeof socket !== 'undefined' && socket) {
+        const payload = metersOnly ? { channel: ch, metersOnly: true } : { channel: ch };
+        socket.emit('requestDynamics', payload);
+    }
+}
+
+function scheduleGrPolling(ch) {
+    if (grPollingInterval) {
+        clearInterval(grPollingInterval);
+        grPollingInterval = null;
+    }
+    const intervalMs = getDynamicsMeterPollIntervalMs();
+    grPollingChannel = ch;
+    grPollingIntervalMs = intervalMs;
+    grPollingInterval = setInterval(() => {
+        if (typeof activeConfigTab !== 'undefined' && activeConfigTab === 'dyn' && activeConfigChannel === ch) {
+            emitDynamicsRequest(ch, true);
+        } else {
+            window.stopGrPolling();
+        }
+    }, intervalMs);
+}
 
 window.startGrPolling = function(ch) {
     window.stopGrPolling();
@@ -69,22 +103,16 @@ window.startGrPolling = function(ch) {
         || (typeof ch === 'number' && (ch <= 31 || (ch >= 36 && ch <= 51)));
     if (!isSupported) return;
 
-    const request = (metersOnly = false) => {
-        if (typeof socket !== 'undefined' && socket) {
-            const payload = metersOnly ? { channel: ch, metersOnly: true } : { channel: ch };
-            socket.emit('requestDynamics', payload);
-        }
-    };
+    emitDynamicsRequest(ch, false);
+    scheduleGrPolling(ch);
+};
 
-    request(false);
-
-    grPollingInterval = setInterval(() => {
-        if (typeof activeConfigTab !== 'undefined' && activeConfigTab === 'dyn' && activeConfigChannel === ch) {
-            request(true);
-        } else {
-            window.stopGrPolling();
+window.refreshGrPollingInterval = function() {
+    if (grPollingInterval !== null && grPollingChannel !== null) {
+        if (getDynamicsMeterPollIntervalMs() !== grPollingIntervalMs) {
+            scheduleGrPolling(grPollingChannel);
         }
-    }, GR_METER_RENEW_INTERVAL_MS);
+    }
 };
 
 window.stopGrPolling = function() {
@@ -92,6 +120,8 @@ window.stopGrPolling = function() {
         clearInterval(grPollingInterval);
         grPollingInterval = null;
     }
+    grPollingChannel = null;
+    grPollingIntervalMs = null;
 };
 
 function renderDynamics(ch) {

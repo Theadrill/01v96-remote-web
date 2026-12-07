@@ -25,7 +25,12 @@ pub struct AppConfig {
 
     pub watchdog_normal_ms: u64,
     pub watchdog_sync_ms: u64,
+    #[serde(default = "default_meter_poll_interval_ms")]
     pub meter_poll_interval_ms: u64,
+    #[serde(default = "default_dynamics_meter_poll_interval_ms")]
+    pub dynamics_meter_poll_interval_ms: u64,
+    #[serde(default = "default_fx_meter_poll_interval_ms")]
+    pub fx_meter_poll_interval_ms: u64,
 
     #[serde(default = "default_sync_chunk_size")]
     pub sync_chunk_size: u32,
@@ -117,6 +122,18 @@ fn default_sync_chunk_delay_ms() -> u64 {
 
 fn default_wasm_throttle_ms() -> u64 {
     16
+}
+
+fn default_meter_poll_interval_ms() -> u64 {
+    6000
+}
+
+fn default_dynamics_meter_poll_interval_ms() -> u64 {
+    6000
+}
+
+fn default_fx_meter_poll_interval_ms() -> u64 {
+    6000
 }
 
 fn default_time_between_fxs_requests() -> u64 {
@@ -283,6 +300,42 @@ impl AppConfig {
             }
         }
 
+        // Migração: adicionar dynamics_meter_poll_interval_ms e fx_meter_poll_interval_ms se ausentes
+        if let Ok(contents) = fs::read_to_string(&config_path)
+            && let Ok(mut json) = serde_json::from_str::<serde_json::Value>(&contents)
+        {
+            let missing_dyn = json.get("dynamics_meter_poll_interval_ms").is_none();
+            let missing_fx = json.get("fx_meter_poll_interval_ms").is_none();
+            if missing_dyn || missing_fx {
+                if let Some(obj) = json.as_object_mut() {
+                    if missing_dyn {
+                        obj.insert(
+                            "dynamics_meter_poll_interval_ms".to_string(),
+                            serde_json::Value::Number(default_dynamics_meter_poll_interval_ms().into()),
+                        );
+                    }
+                    if missing_fx {
+                        obj.insert(
+                            "fx_meter_poll_interval_ms".to_string(),
+                            serde_json::Value::Number(default_fx_meter_poll_interval_ms().into()),
+                        );
+                    }
+                }
+                if let Ok(pretty) = serde_json::to_string_pretty(&json) {
+                    if let Err(e) = fs::write(&config_path, pretty) {
+                        error!(
+                            "[CONFIG] Falha ao adicionar intervalos de polling de meters ao config.json: {}",
+                            e
+                        );
+                    } else {
+                        info!(
+                            "[CONFIG] Intervalos de polling de meters (dynamics/fx) adicionados ao config.json"
+                        );
+                    }
+                }
+            }
+        }
+
 
         let mut config = match fs::read_to_string(&config_path) {
             Ok(contents) => match serde_json::from_str::<AppConfig>(&contents) {
@@ -353,7 +406,9 @@ impl AppConfig {
             meter_fps_mobile: 30,
             watchdog_normal_ms: 5000,
             watchdog_sync_ms: 20000,
-            meter_poll_interval_ms: 6000,
+            meter_poll_interval_ms: default_meter_poll_interval_ms(),
+            dynamics_meter_poll_interval_ms: default_dynamics_meter_poll_interval_ms(),
+            fx_meter_poll_interval_ms: default_fx_meter_poll_interval_ms(),
             sync_chunk_size: default_sync_chunk_size(),
             sync_chunk_delay_ms: default_sync_chunk_delay_ms(),
             wasm_throttle_ms: default_wasm_throttle_ms(),
@@ -412,4 +467,52 @@ pub fn get_project_root() -> std::path::PathBuf {
         }
     }
     std::path::PathBuf::from("..")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_meter_poll_intervals_default_when_missing() {
+        let mut base = serde_json::to_value(AppConfig::default_config()).unwrap();
+        let obj = base.as_object_mut().unwrap();
+        obj.remove("meter_poll_interval_ms");
+        obj.remove("dynamics_meter_poll_interval_ms");
+        obj.remove("fx_meter_poll_interval_ms");
+
+        let parsed: AppConfig = serde_json::from_value(base).unwrap();
+        assert_eq!(parsed.meter_poll_interval_ms, 6000);
+        assert_eq!(parsed.dynamics_meter_poll_interval_ms, 6000);
+        assert_eq!(parsed.fx_meter_poll_interval_ms, 6000);
+    }
+
+    #[test]
+    fn test_meter_poll_intervals_preserve_distinct_values() {
+        let mut base = serde_json::to_value(AppConfig::default_config()).unwrap();
+        let obj = base.as_object_mut().unwrap();
+        obj.insert("meter_poll_interval_ms".to_string(), 4000.into());
+        obj.insert("dynamics_meter_poll_interval_ms".to_string(), 1500.into());
+        obj.insert("fx_meter_poll_interval_ms".to_string(), 8000.into());
+
+        let parsed: AppConfig = serde_json::from_value(base).unwrap();
+        assert_eq!(parsed.meter_poll_interval_ms, 4000);
+        assert_eq!(parsed.dynamics_meter_poll_interval_ms, 1500);
+        assert_eq!(parsed.fx_meter_poll_interval_ms, 8000);
+
+        let reserialized = serde_json::to_value(&parsed).unwrap();
+        assert_eq!(reserialized["meter_poll_interval_ms"], 4000);
+        assert_eq!(reserialized["dynamics_meter_poll_interval_ms"], 1500);
+        assert_eq!(reserialized["fx_meter_poll_interval_ms"], 8000);
+    }
+
+    #[test]
+    fn test_workspace_config_json_parses_three_meter_intervals() {
+        let cfg_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../config.json");
+        let contents = fs::read_to_string(&cfg_path).expect("config.json must exist");
+        let parsed: AppConfig = serde_json::from_str(&contents).expect("config.json must parse");
+        assert_eq!(parsed.meter_poll_interval_ms, 6000);
+        assert_eq!(parsed.dynamics_meter_poll_interval_ms, 6000);
+        assert_eq!(parsed.fx_meter_poll_interval_ms, 6000);
+    }
 }

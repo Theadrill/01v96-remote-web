@@ -1112,6 +1112,27 @@ socket.on('portsList', (data) => {
     if (data.savedConfig) {
         window.isDemoMode = !!data.savedConfig.demo_mode;
 
+        window.meterPollConfig = window.meterPollConfig || { main: 6000, dynamics: 6000, fx: 6000 };
+        const parseMeterPollMs = (raw, minMs, fallbackMs) => {
+            const num = Number(raw);
+            return Number.isFinite(num) && num > 0 ? Math.max(minMs, Math.round(num)) : fallbackMs;
+        };
+        if (data.savedConfig.meter_poll_interval_ms !== undefined) {
+            window.meterPollConfig.main = parseMeterPollMs(data.savedConfig.meter_poll_interval_ms, 33, 6000);
+        }
+        if (data.savedConfig.dynamics_meter_poll_interval_ms !== undefined) {
+            window.meterPollConfig.dynamics = parseMeterPollMs(data.savedConfig.dynamics_meter_poll_interval_ms, 50, 6000);
+        }
+        if (data.savedConfig.fx_meter_poll_interval_ms !== undefined) {
+            window.meterPollConfig.fx = parseMeterPollMs(data.savedConfig.fx_meter_poll_interval_ms, 50, 6000);
+        }
+        if (typeof window.refreshGrPollingInterval === 'function') {
+            window.refreshGrPollingInterval();
+        }
+        if (window.FXCore && typeof window.FXCore.refreshMeterPolling === 'function') {
+            window.FXCore.refreshMeterPolling();
+        }
+
         if (window.MeterService && typeof window.MeterService.applyServerConfig === 'function') {
             window.MeterService.applyServerConfig(data.savedConfig);
         }

@@ -396,13 +396,21 @@
         });
     }
 
+    const DEFAULT_FX_METER_POLL_INTERVAL_MS = 6000;
     let meterPollTimer = null;
+    let meterPollIntervalMs = null;
 
-    function startMeterPolling() {
-        if (meterPollTimer) return;
-        if (typeof socket !== 'undefined' && socket.emit) {
-            socket.emit('requestFxMeters');
-        }
+    function getFxMeterPollIntervalMs() {
+        const raw = window.meterPollConfig && window.meterPollConfig.fx;
+        const num = Number(raw);
+        return Number.isFinite(num) && num > 0
+            ? Math.max(50, Math.round(num))
+            : DEFAULT_FX_METER_POLL_INTERVAL_MS;
+    }
+
+    function scheduleMeterPolling() {
+        const intervalMs = getFxMeterPollIntervalMs();
+        meterPollIntervalMs = intervalMs;
         meterPollTimer = setInterval(() => {
             if (!isModalOpen()) {
                 stopMeterPolling();
@@ -411,7 +419,23 @@
             if (typeof socket !== 'undefined' && socket.emit) {
                 socket.emit('requestFxMeters');
             }
-        }, 6000);
+        }, intervalMs);
+    }
+
+    function startMeterPolling() {
+        if (meterPollTimer) return;
+        if (typeof socket !== 'undefined' && socket.emit) {
+            socket.emit('requestFxMeters');
+        }
+        scheduleMeterPolling();
+    }
+
+    function refreshMeterPolling() {
+        if (meterPollTimer && isModalOpen() && getFxMeterPollIntervalMs() !== meterPollIntervalMs) {
+            clearInterval(meterPollTimer);
+            meterPollTimer = null;
+            scheduleMeterPolling();
+        }
     }
 
     function stopMeterPolling() {
@@ -419,6 +443,7 @@
             clearInterval(meterPollTimer);
             meterPollTimer = null;
         }
+        meterPollIntervalMs = null;
     }
 
     // Foco contínuo do slot FX em edição (espelha o gr_monitor): a 01V96 só
@@ -940,6 +965,7 @@
         handleWheelKnob: handleWheelKnob,
         startStepperHold: startStepperHold,
         stopStepperHold: stopStepperHold,
+        refreshMeterPolling: refreshMeterPolling,
         getCurrentSlot: () => currentSlotIdx,
         getTypeState: () => fxTypeState,
         getParamsState: () => fxParamsState
