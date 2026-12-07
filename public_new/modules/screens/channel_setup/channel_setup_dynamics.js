@@ -58,6 +58,7 @@ window.stopDynNudge = function() {
     }
 };
 
+const GR_METER_RENEW_INTERVAL_MS = 6000;
 let grPollingInterval = null;
 
 window.startGrPolling = function(ch) {
@@ -68,21 +69,22 @@ window.startGrPolling = function(ch) {
         || (typeof ch === 'number' && (ch <= 31 || (ch >= 36 && ch <= 51)));
     if (!isSupported) return;
 
-    const request = () => {
+    const request = (metersOnly = false) => {
         if (typeof socket !== 'undefined' && socket) {
-            socket.emit('requestDynamics', { channel: ch });
+            const payload = metersOnly ? { channel: ch, metersOnly: true } : { channel: ch };
+            socket.emit('requestDynamics', payload);
         }
     };
 
-    request();
+    request(false);
 
     grPollingInterval = setInterval(() => {
         if (typeof activeConfigTab !== 'undefined' && activeConfigTab === 'dyn' && activeConfigChannel === ch) {
-            request();
+            request(true);
         } else {
             window.stopGrPolling();
         }
-    }, 100);
+    }, GR_METER_RENEW_INTERVAL_MS);
 };
 
 window.stopGrPolling = function() {

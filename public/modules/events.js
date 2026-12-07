@@ -122,6 +122,7 @@ function changeConfigChannel(delta) {
 
 function closeChannelConfig() {
     if (window.stopEQAnimation) stopEQAnimation();
+    if (window.stopGrPolling) window.stopGrPolling();
     if (typeof window.stopMixVolumeGeralNudge === 'function') window.stopMixVolumeGeralNudge();
     if (typeof window.stopAuxVolumeGeralNudge === 'function') window.stopAuxVolumeGeralNudge();
     document.getElementById('chConfigModal').style.display = 'none';

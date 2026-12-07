@@ -636,51 +636,41 @@ pub fn register_handlers(
             "requestDynamics",
             move |socket: SocketRef, data: Data<serde_json::Value>| async move {
                 let ch_val = data.get("channel");
-                let is_master = ch_val.and_then(|v| v.as_str()) == Some("master")
-                    || ch_val.and_then(|v| v.as_u64()) == Some(52);
-                if is_master {
-                    if !sync_mgr_dyn.is_syncing() {
-                        let req_comp = vec![0xF0, 0x43, 0x30, 0x3E, 0x0D, 0x21, 0x04, 0x03, 0x00, 0x00, 0x01, 0xF7];
-                        scheduler_dyn.enqueue(req_comp, 0).await;
+                if should_emit_dynamics_state(&data.0) {
+                    let is_master = ch_val.and_then(|v| v.as_str()) == Some("master")
+                        || ch_val.and_then(|v| v.as_u64()) == Some(52);
+                    if !is_master
+                        && let Some(ch) = ch_val.and_then(|v| v.as_u64())
+                    {
+                        let ch = ch as usize;
+                        let state = state_dyn.read().await;
+                        let ch_state = if ch <= 31 {
+                            state.channels.get(&ch)
+                        } else if (60..=67).contains(&ch) {
+                            state.channels.get(&(32 + (ch - 60)))
+                        } else {
+                            None
+                        };
+                        if let Some(cs) = ch_state {
+                            let _ = socket.emit(
+                                "dynamicsState",
+                                &serde_json::json!({
+                                    "channel": ch,
+                                    "gate": cs.gate,
+                                    "comp": cs.comp
+                                }),
+                            );
+                        }
                     }
-                } else if let Some(ch) = ch_val.and_then(|v| v.as_u64()) {
-                    let ch = ch as usize;
-                    let state = state_dyn.read().await;
-                    let ch_state = if ch <= 31 {
-                        state.channels.get(&ch)
-                    } else if (60..=67).contains(&ch) {
-                        state.channels.get(&(32 + (ch - 60)))
-                    } else {
-                        None
-                    };
-                    if let Some(cs) = ch_state {
-                        let _ = socket.emit(
-                            "dynamicsState",
-                            &serde_json::json!({
-                                "channel": ch,
-                                "gate": cs.gate,
-                                "comp": cs.comp
-                            }),
-                        );
-                    }
-                    drop(state);
-                    if sync_mgr_dyn.is_syncing() {
-                        return;
-                    }
-                    if ch <= 31 {
-                        let req_gate = vec![0xF0, 0x43, 0x30, 0x3E, 0x0D, 0x21, 0x00, 0x05, ch as u8, 0x00, 0x01, 0xF7];
-                        let req_comp = vec![0xF0, 0x43, 0x30, 0x3E, 0x0D, 0x21, 0x00, 0x03, ch as u8, 0x00, 0x01, 0xF7];
-                        scheduler_dyn.enqueue(req_gate, 0).await;
-                        scheduler_dyn.enqueue(req_comp, 0).await;
-                    } else if (36..=43).contains(&ch) {
-                        // AUX 1-8: Elemento 0x02, Sub 0x03 (Comp GR), canal local ch - 36
-                        let req_comp = vec![0xF0, 0x43, 0x30, 0x3E, 0x0D, 0x21, 0x02, 0x03, (ch - 36) as u8, 0x00, 0x01, 0xF7];
-                        scheduler_dyn.enqueue(req_comp, 0).await;
-                    } else if (44..=51).contains(&ch) {
-                        // BUS 1-8: Elemento 0x01, Sub 0x03 (Comp GR), canal local ch - 44
-                        let req_comp = vec![0xF0, 0x43, 0x30, 0x3E, 0x0D, 0x21, 0x01, 0x03, (ch - 44) as u8, 0x00, 0x01, 0xF7];
-                        scheduler_dyn.enqueue(req_comp, 0).await;
-                    }
+                }
+
+                if sync_mgr_dyn.is_syncing() {
+                    return;
+                }
+
+                let reqs = build_gr_meter_requests(ch_val);
+                if !reqs.is_empty() {
+                    scheduler_dyn.enqueue_batch(reqs, 1).await;
                 }
             },
         );
@@ -2988,4 +2978,135 @@ fn get_channel_short_name(state: &crate::state::GlobalState, channel: u8) -> Opt
             .collect();
         format!("{: <4}", s.to_uppercase())
     })
+}
+
+fn should_emit_dynamics_state(data: &serde_json::Value) -> bool {
+    data.get("metersOnly").and_then(|v| v.as_bool()) != Some(true)
+}
+
+fn build_gr_meter_requests(ch_val: Option<&serde_json::Value>) -> Vec<Vec<u8>> {
+    let Some(val) = ch_val else {
+        return Vec::new();
+    };
+
+    if val.as_str() == Some("master") || val.as_u64() == Some(52) {
+        return vec![vec![
+            0xF0, 0x43, 0x30, 0x3E, 0x0D, 0x21, 0x04, 0x03, 0x00, 0x00, 0x01, 0xF7,
+        ]];
+    }
+
+    let Some(ch_u64) = val.as_u64() else {
+        return Vec::new();
+    };
+    let Ok(ch) = usize::try_from(ch_u64) else {
+        return Vec::new();
+    };
+
+    if ch <= 31 {
+        let req_gate = vec![
+            0xF0, 0x43, 0x30, 0x3E, 0x0D, 0x21, 0x00, 0x05, ch as u8, 0x00, 0x01, 0xF7,
+        ];
+        let req_comp = vec![
+            0xF0, 0x43, 0x30, 0x3E, 0x0D, 0x21, 0x00, 0x03, ch as u8, 0x00, 0x01, 0xF7,
+        ];
+        vec![req_gate, req_comp]
+    } else if (36..=43).contains(&ch) {
+        // AUX 1-8: Elemento 0x02, Sub 0x03 (Comp GR), canal local ch - 36
+        vec![vec![
+            0xF0, 0x43, 0x30, 0x3E, 0x0D, 0x21, 0x02, 0x03, (ch - 36) as u8, 0x00, 0x01, 0xF7,
+        ]]
+    } else if (44..=51).contains(&ch) {
+        // BUS 1-8: Elemento 0x01, Sub 0x03 (Comp GR), canal local ch - 44
+        vec![vec![
+            0xF0, 0x43, 0x30, 0x3E, 0x0D, 0x21, 0x01, 0x03, (ch - 44) as u8, 0x00, 0x01, 0xF7,
+        ]]
+    } else {
+        Vec::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::sync::Mutex;
+
+    #[test]
+    fn test_should_emit_dynamics_state() {
+        assert!(should_emit_dynamics_state(&serde_json::json!({ "channel": 0 })));
+        assert!(should_emit_dynamics_state(&serde_json::json!({
+            "channel": 0,
+            "metersOnly": false
+        })));
+        assert!(!should_emit_dynamics_state(&serde_json::json!({
+            "channel": 0,
+            "metersOnly": true
+        })));
+    }
+
+    #[test]
+    fn test_build_gr_meter_requests_inputs_aux_bus_master_and_unsupported() {
+        assert_eq!(
+            build_gr_meter_requests(Some(&serde_json::json!(0))),
+            vec![
+                vec![0xF0, 0x43, 0x30, 0x3E, 0x0D, 0x21, 0x00, 0x05, 0x00, 0x00, 0x01, 0xF7],
+                vec![0xF0, 0x43, 0x30, 0x3E, 0x0D, 0x21, 0x00, 0x03, 0x00, 0x00, 0x01, 0xF7],
+            ]
+        );
+        assert_eq!(
+            build_gr_meter_requests(Some(&serde_json::json!(31))),
+            vec![
+                vec![0xF0, 0x43, 0x30, 0x3E, 0x0D, 0x21, 0x00, 0x05, 31, 0x00, 0x01, 0xF7],
+                vec![0xF0, 0x43, 0x30, 0x3E, 0x0D, 0x21, 0x00, 0x03, 31, 0x00, 0x01, 0xF7],
+            ]
+        );
+        assert_eq!(
+            build_gr_meter_requests(Some(&serde_json::json!(36))),
+            vec![vec![0xF0, 0x43, 0x30, 0x3E, 0x0D, 0x21, 0x02, 0x03, 0, 0x00, 0x01, 0xF7]]
+        );
+        assert_eq!(
+            build_gr_meter_requests(Some(&serde_json::json!(43))),
+            vec![vec![0xF0, 0x43, 0x30, 0x3E, 0x0D, 0x21, 0x02, 0x03, 7, 0x00, 0x01, 0xF7]]
+        );
+        assert_eq!(
+            build_gr_meter_requests(Some(&serde_json::json!(44))),
+            vec![vec![0xF0, 0x43, 0x30, 0x3E, 0x0D, 0x21, 0x01, 0x03, 0, 0x00, 0x01, 0xF7]]
+        );
+        assert_eq!(
+            build_gr_meter_requests(Some(&serde_json::json!(51))),
+            vec![vec![0xF0, 0x43, 0x30, 0x3E, 0x0D, 0x21, 0x01, 0x03, 7, 0x00, 0x01, 0xF7]]
+        );
+        let expected_master = vec![vec![
+            0xF0, 0x43, 0x30, 0x3E, 0x0D, 0x21, 0x04, 0x03, 0x00, 0x00, 0x01, 0xF7,
+        ]];
+        assert_eq!(
+            build_gr_meter_requests(Some(&serde_json::json!("master"))),
+            expected_master
+        );
+        assert_eq!(
+            build_gr_meter_requests(Some(&serde_json::json!(52))),
+            expected_master
+        );
+
+        assert!(build_gr_meter_requests(Some(&serde_json::json!(32))).is_empty());
+        assert!(build_gr_meter_requests(Some(&serde_json::json!(60))).is_empty());
+        assert!(build_gr_meter_requests(None).is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_gr_meter_requests_enqueue_into_q1_not_q0() {
+        let engine = Arc::new(Mutex::new(crate::midi::MidiEngine::new()));
+        let output = crate::midi::MidiOutput::Local(engine);
+        let sync_counter = Arc::new(crate::midi::SyncCounter::new());
+        let scheduler = MidiScheduler::new(10, output, sync_counter);
+
+        let reqs = build_gr_meter_requests(Some(&serde_json::json!(5)));
+        assert_eq!(reqs.len(), 2);
+        scheduler.enqueue_batch(reqs.clone(), 1).await;
+
+        let st = scheduler.state.lock().await;
+        assert!(st.q0.is_empty());
+        assert_eq!(st.q1.len(), 2);
+        assert_eq!(st.q1[0], reqs[0]);
+        assert_eq!(st.q1[1], reqs[1]);
+    }
 }

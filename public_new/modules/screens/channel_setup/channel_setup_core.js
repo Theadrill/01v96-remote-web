@@ -452,12 +452,14 @@ var ChannelSetupCore = (function () {
             var returnTab = _activeTab;
             _previousChannel = null;
             if (window.stopEQAnimation) stopEQAnimation();
+            if (window.stopGrPolling) window.stopGrPolling();
             if (typeof window.stopMixVolumeGeralNudge === 'function') window.stopMixVolumeGeralNudge();
             if (typeof window.stopAuxVolumeGeralNudge === 'function') window.stopAuxVolumeGeralNudge();
             open(null, returnCh, returnTab);
             return;
         }
         if (window.stopEQAnimation) stopEQAnimation();
+        if (window.stopGrPolling) window.stopGrPolling();
         if (typeof window.stopMixVolumeGeralNudge === 'function') window.stopMixVolumeGeralNudge();
         if (typeof window.stopAuxVolumeGeralNudge === 'function') window.stopAuxVolumeGeralNudge();
 
