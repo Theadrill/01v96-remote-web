@@ -2,27 +2,11 @@
   "scene_name": "SOMALIA PALCO",
   "scene_id": 33,
   "channels": {
-    "27": {
-      "name": "TANT GRAVE",
-      "short": "TANT"
-    },
-    "29": {
-      "name": "VOZES",
-      "short": "VOZE"
-    },
-    "37": {
-      "name": "STER",
-      "short": "STER"
-    },
-    "16": {
-      "name": "CEL",
-      "short": "CEL "
+    "21": {
+      "name": "DJ",
+      "short": "DJ  "
     },
     "39": {
-      "name": "STER",
-      "short": "STER"
-    },
-    "33": {
       "name": "STER",
       "short": "STER"
     },
@@ -30,173 +14,189 @@
       "name": "VIOLAO",
       "short": "VIOL"
     },
-    "master": {
-      "name": "STEREO",
-      "short": "STER"
-    },
-    "6": {
-      "name": "REP ANEL",
-      "short": "REPA"
-    },
-    "35": {
-      "name": "STER",
-      "short": "STER"
-    },
     "23": {
       "name": "",
       "short": "    "
-    },
-    "9": {
-      "name": "CAVACO",
-      "short": "CAVA"
-    },
-    "11": {
-      "name": "MIC TANTAN",
-      "short": "MICT"
-    },
-    "13": {
-      "name": "RECO",
-      "short": "RECO"
-    },
-    "mix6": {
-      "name": "F CAVACO",
-      "short": "FCAV"
-    },
-    "25": {
-      "name": "",
-      "short": "    "
-    },
-    "2": {
-      "name": "REPIQUE",
-      "short": "REPI"
-    },
-    "3": {
-      "name": "SURDAO",
-      "short": "SURD"
-    },
-    "8": {
-      "name": "PAND 2",
-      "short": "PAND"
-    },
-    "17": {
-      "name": "CONVIDADO",
-      "short": "CONV"
-    },
-    "5": {
-      "name": "TANTAN",
-      "short": "TANT"
-    },
-    "mix8": {
-      "name": "F SOMALIA",
-      "short": "FSOM"
-    },
-    "14": {
-      "name": "",
-      "short": "    "
-    },
-    "20": {
-      "name": "MIC PANDEI",
-      "short": "MICP"
-    },
-    "31": {
-      "name": "TANT AGUDO",
-      "short": "TANT"
-    },
-    "4": {
-      "name": "PANDEIRO",
-      "short": "PAND"
-    },
-    "mix7": {
-      "name": "F RECO",
-      "short": "FREC"
-    },
-    "18": {
-      "name": "MIC DJ",
-      "short": "MICD"
-    },
-    "mix2": {
-      "name": "F PERCUSS",
-      "short": "FPER"
-    },
-    "mix1": {
-      "name": "F TANTAN",
-      "short": "FTAN"
-    },
-    "26": {
-      "name": "",
-      "short": "    "
-    },
-    "19": {
-      "name": "SOMALIA",
-      "short": "SOMA"
-    },
-    "28": {
-      "name": "",
-      "short": "    "
-    },
-    "1": {
-      "name": "CUICA",
-      "short": "CUIC"
-    },
-    "30": {
-      "name": "PAND AGUDO",
-      "short": "PAND"
-    },
-    "40": {
-      "name": "CH 40",
-      "short": "CH40"
-    },
-    "22": {
-      "name": "DJ2",
-      "short": "DJ2 "
     },
     "34": {
       "name": "CH 34",
       "short": "CH34"
     },
-    "7": {
-      "name": "PERC GERAL",
-      "short": "PERC"
+    "6": {
+      "name": "CONGA HIGH",
+      "short": "CONG"
     },
-    "mix3": {
-      "name": "F SURD",
-      "short": "FSUR"
-    },
-    "21": {
-      "name": "DJ",
-      "short": "DJ  "
-    },
-    "38": {
-      "name": "CH 38",
-      "short": "CH38"
+    "28": {
+      "name": "",
+      "short": "    "
     },
     "36": {
       "name": "CH 36",
       "short": "CH36"
     },
-    "32": {
-      "name": "KICK AGUDO",
-      "short": "KICK"
+    "3": {
+      "name": "SURDAO",
+      "short": "SURD"
+    },
+    "33": {
+      "name": "STER",
+      "short": "STER"
     },
     "mix4": {
-      "name": "F VOCAL",
-      "short": "FVOC"
-    },
-    "24": {
-      "name": "",
-      "short": "    "
-    },
-    "mix5": {
-      "name": "F RECO",
-      "short": "FREC"
+      "name": "F TANT",
+      "short": "FTAN"
     },
     "15": {
       "name": "REGENCIA",
       "short": "REGE"
     },
+    "8": {
+      "name": "VIOLAO 2",
+      "short": "VIOL"
+    },
+    "18": {
+      "name": "MIC DJ",
+      "short": "MICD"
+    },
+    "26": {
+      "name": "",
+      "short": "    "
+    },
+    "mix8": {
+      "name": "F CAV",
+      "short": "FCAV"
+    },
+    "29": {
+      "name": "VOZES",
+      "short": "VOZE"
+    },
+    "17": {
+      "name": "SOMALIA",
+      "short": "SOMA"
+    },
+    "22": {
+      "name": "DJ2",
+      "short": "DJ2 "
+    },
+    "mix7": {
+      "name": "",
+      "short": "    "
+    },
+    "11": {
+      "name": "MIC VIOLAO",
+      "short": "MICV"
+    },
+    "mix1": {
+      "name": "",
+      "short": "    "
+    },
+    "13": {
+      "name": "MIC TANTAN",
+      "short": "MICT"
+    },
+    "37": {
+      "name": "STER",
+      "short": "STER"
+    },
+    "14": {
+      "name": "",
+      "short": "    "
+    },
+    "19": {
+      "name": "CONVIDADO",
+      "short": "CONV"
+    },
+    "9": {
+      "name": "CAVACO",
+      "short": "CAVA"
+    },
+    "20": {
+      "name": "MIC PANDEI",
+      "short": "MICP"
+    },
+    "25": {
+      "name": "",
+      "short": "    "
+    },
+    "5": {
+      "name": "TANTAN",
+      "short": "TANT"
+    },
+    "mix2": {
+      "name": "F PAND",
+      "short": "FPAN"
+    },
+    "4": {
+      "name": "PANDEIRO",
+      "short": "PAND"
+    },
     "12": {
       "name": "MIC CAVACO",
       "short": "MICC"
+    },
+    "16": {
+      "name": "CEL",
+      "short": "CEL "
+    },
+    "mix6": {
+      "name": "F SURD",
+      "short": "FSUR"
+    },
+    "mix3": {
+      "name": "F PERC",
+      "short": "FPER"
+    },
+    "2": {
+      "name": "REPIQUE",
+      "short": "REPI"
+    },
+    "1": {
+      "name": "",
+      "short": "    "
+    },
+    "mix5": {
+      "name": "F VIOL",
+      "short": "FVIO"
+    },
+    "38": {
+      "name": "CH 38",
+      "short": "CH38"
+    },
+    "40": {
+      "name": "CH 40",
+      "short": "CH40"
+    },
+    "32": {
+      "name": "KICK AGUDO",
+      "short": "KICK"
+    },
+    "30": {
+      "name": "PAND AGUDO",
+      "short": "PAND"
+    },
+    "master": {
+      "name": "STEREO",
+      "short": "STER"
+    },
+    "24": {
+      "name": "",
+      "short": "    "
+    },
+    "27": {
+      "name": "TANT GRAVE",
+      "short": "TANT"
+    },
+    "7": {
+      "name": "CONGA LOW",
+      "short": "CONG"
+    },
+    "31": {
+      "name": "TANT AGUDO",
+      "short": "TANT"
+    },
+    "35": {
+      "name": "STER",
+      "short": "STER"
     }
   }
 }
