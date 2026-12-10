@@ -833,6 +833,7 @@ test('CopyPaste supports bidirectional clipboard between EQ tab and main view, u
     sb.channelStates[0].value = 777;
     sb.channelStates[0].pan = -20;
     sb.channelStates[0].patch = 4;
+    sb.channelStates[5].patch = 9;
     sb.channelStates[0].on = false; // should NOT overwrite target's live ON state
     sb.channelStates[0].eq.on = true;
     sb.channelStates[0].eq.low.g = 45;
@@ -841,6 +842,7 @@ test('CopyPaste supports bidirectional clipboard between EQ tab and main view, u
 
     // Copy full channel from CH 1
     sb.CopyPaste.copyFullChannel(0);
+    assert.equal(sb.contextClipboard.data.patch, undefined, 'Full channel copy must NOT include input patch');
     assert.equal(sb.CopyPaste.canPasteToChannel(5), true);
     assert.equal(sb.CopyPaste.canPasteToChannel(36), false); // MIX incompatible with full_channel
 
@@ -864,11 +866,13 @@ test('CopyPaste supports bidirectional clipboard between EQ tab and main view, u
 
     assert.equal(sb.channelStates[5].value, 777);
     assert.equal(sb.channelStates[5].pan, -20);
+    assert.equal(sb.channelStates[5].patch, 9, 'Target input patch must NOT be overwritten');
     assert.equal(sb.channelStates[5].on, true, 'ON/mute state must remain unchanged (Live Safe)');
     assert.equal(sb.channelStates[5].eq.low.g, 45);
     assert.ok(sb.__records.mainViewUpdates.some((u) => u.type === 'channel' && u.ch === 5 && u.val === 777));
     assert.ok(sb.__records.mainViewUpdates.some((u) => u.type === 'pan' && u.ch === 5 && u.pan === -20));
-    assert.ok(sb.__records.mainViewUpdates.some((u) => u.type === 'setInputPatch' && u.ch === 5 && u.val === 4));
+    assert.equal(sb.__records.mainViewUpdates.some((u) => u.type === 'setInputPatch'), false, 'setInputPatch must NOT be called');
+    assert.equal(sb.__records.emittedSocketEvents.some((e) => e.event === 'control' && e.payload.type === 'kChannelInput/kChannelIn'), false, 'kChannelInput/kChannelIn must NOT be emitted');
     assert.ok(sb.__records.emittedSocketEvents.some((e) => e.event === 'control' && e.payload.type === 'kInputFader/kFader' && e.payload.channel === 5));
 
     // Locked target cannot paste

@@ -960,7 +960,6 @@ window.executeCopyFullChannel = function(chOrId) {
                     pre: state && state['aux' + (i + 1) + 'Pre'] !== undefined ? !!state['aux' + (i + 1) + 'Pre'] : true
                 };
             }),
-            patch: state && state.patch !== undefined ? state.patch : null,
             buses: state && state.buses ? [...state.buses] : new Array(8).fill(false),
             stereo: state && state.stereo !== undefined ? !!state.stereo : true,
             insert: state && state.insert ? JSON.parse(JSON.stringify(state.insert)) : null
@@ -1110,7 +1109,7 @@ function executePasteFullChannel(targetChOrId) {
 
     modalApi.show({
         title: 'Colar Canal Inteiro',
-        message: 'Deseja colar <b>TODOS OS PARÂMETROS</b> de <b>' + escapeHtml(sourceName) + '</b> em <b>' + escapeHtml(targetName) + '</b>?<br><br><small style="color:#aaa;">Fader, Pan, EQ, Dinâmica, Envios AUX e Routing serão sobrescritos.</small>',
+        message: 'Deseja colar <b>TODOS OS PARÂMETROS</b> de <b>' + escapeHtml(sourceName) + '</b> em <b>' + escapeHtml(targetName) + '</b>?<br><br><small style="color:#aaa;">Fader, Pan, EQ, Dinâmica, Envios AUX e Routing (exceto Patch) serão sobrescritos.</small>',
         type: 'primary',
         confirmText: 'SIM, COLAR TUDO',
         cancelText: 'CANCELAR'
@@ -1139,16 +1138,6 @@ function executePasteFullChannel(targetChOrId) {
         if (data.phase !== undefined && targetCh >= 0 && targetCh <= 31) {
             state.phase = !!data.phase;
             commands.push({ type: 'kInputPhase/kPhase', channel: targetCh, value: data.phase ? 1 : 0 });
-        }
-
-        // Patch
-        if (data.patch !== null && data.patch !== undefined) {
-            state.patch = data.patch;
-            commands.push({ type: 'kChannelInput/kChannelIn', channel: targetCh, value: data.patch });
-            if (window.PatchRegistry && typeof window.PatchRegistry.setInputPatch === 'function') {
-                var logicCh = (targetCh >= 60 && targetCh <= 67) ? (32 + (targetCh - 60)) : targetCh;
-                window.PatchRegistry.setInputPatch(logicCh, data.patch);
-            }
         }
 
         // Stereo
