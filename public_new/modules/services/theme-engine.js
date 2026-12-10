@@ -37,8 +37,12 @@ var ThemeEngine = (function () {
         if (cm.btn_primary)    root.style.setProperty('--confirm-modal-btn-primary', cm.btn_primary);
         if (cm.btn_danger)     root.style.setProperty('--confirm-modal-btn-danger', cm.btn_danger);
         if (cm.btn_warning)    root.style.setProperty('--confirm-modal-btn-warning', cm.btn_warning);
-        if (cm.btn_info)       root.style.setProperty('--confirm-modal-btn-info', cm.btn_info);
-        if (cm.btn_secondary)  root.style.setProperty('--confirm-modal-btn-secondary', cm.btn_secondary);
+        if (cm.btn_info)             root.style.setProperty('--confirm-modal-btn-info', cm.btn_info);
+        if (cm.btn_secondary)        root.style.setProperty('--confirm-modal-btn-secondary', cm.btn_secondary);
+        if (cm.btn_accent)           root.style.setProperty('--confirm-modal-btn-accent', cm.btn_accent);
+        if (cm.btn_disabled_bg)      root.style.setProperty('--confirm-modal-btn-disabled-bg', cm.btn_disabled_bg);
+        if (cm.btn_disabled_color)   root.style.setProperty('--confirm-modal-btn-disabled-color', cm.btn_disabled_color);
+        if (cm.btn_disabled_opacity !== undefined) root.style.setProperty('--confirm-modal-btn-disabled-opacity', cm.btn_disabled_opacity);
 
         // Botões - Dimensões
         if (cm.btn_height)         root.style.setProperty('--confirm-modal-btn-height', cm.btn_height);
@@ -351,6 +355,11 @@ var ThemeEngine = (function () {
         var dHdrSize = getVal(csD, 'header_font_size'); if (dHdrSize) root.style.setProperty('--strip-header-font-size', dHdrSize);
         var dHdrWeight = getVal(csD, 'header_font_weight'); if (dHdrWeight) root.style.setProperty('--strip-header-font-weight', dHdrWeight);
         var dHdrFont = getVal(csD, 'header_font_family'); if (dHdrFont) root.style.setProperty('--strip-header-font-family', dHdrFont);
+        var dHdrActColor = getVal(csD, 'header_action_color'); if (dHdrActColor) root.style.setProperty('--strip-desk-header-action-color', dHdrActColor);
+        var dHdrActHoverColor = getVal(csD, 'header_action_hover_color'); if (dHdrActHoverColor) root.style.setProperty('--strip-desk-header-action-hover-color', dHdrActHoverColor);
+        var dHdrActHoverBg = getVal(csD, 'header_action_hover_bg'); if (dHdrActHoverBg) root.style.setProperty('--strip-desk-header-action-hover-bg', dHdrActHoverBg);
+        var dHdrLockColor = getVal(csD, 'header_lock_color'); if (dHdrLockColor) root.style.setProperty('--strip-desk-header-lock-color', dHdrLockColor);
+        var dHdrLockHoverBg = getVal(csD, 'header_lock_hover_bg'); if (dHdrLockHoverBg) root.style.setProperty('--strip-desk-header-lock-hover-bg', dHdrLockHoverBg);
         var dPatchH = getVal(csD, 'patch_height'); if (dPatchH) root.style.setProperty('--strip-patch-height', dPatchH);
         var dPatchSize = getVal(csD, 'patch_font_size'); if (dPatchSize) root.style.setProperty('--strip-patch-font-size', dPatchSize);
         var dPatchFont = getVal(csD, 'patch_font_family'); if (dPatchFont) root.style.setProperty('--strip-patch-font-family', dPatchFont);

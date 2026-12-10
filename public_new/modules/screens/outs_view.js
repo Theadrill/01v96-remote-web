@@ -119,10 +119,12 @@ var OutsView = (function () {
                             }
                         };
                     })(mGlobalId),
-                    lock_click: (function (gId) {
+                    actions_click: (function (gId) {
                         return function () {
-                            if (typeof ChannelLock !== 'undefined' && typeof ChannelLock.toggleLock === 'function') {
-                                ChannelLock.toggleLock(gId);
+                            if (window.ChannelActionsModal && typeof window.ChannelActionsModal.open === 'function') {
+                                window.ChannelActionsModal.open(gId, { context: 'outs' });
+                            } else if (window.ChannelLock && typeof window.ChannelLock.openActionsModal === 'function') {
+                                window.ChannelLock.openActionsModal(gId, { context: 'outs' });
                             }
                         };
                     })(mGlobalId)
@@ -229,10 +231,12 @@ var OutsView = (function () {
                             }
                         };
                     })(bGlobalId),
-                    lock_click: (function (gId) {
+                    actions_click: (function (gId) {
                         return function () {
-                            if (typeof ChannelLock !== 'undefined' && typeof ChannelLock.toggleLock === 'function') {
-                                ChannelLock.toggleLock(gId);
+                            if (window.ChannelActionsModal && typeof window.ChannelActionsModal.open === 'function') {
+                                window.ChannelActionsModal.open(gId, { context: 'outs' });
+                            } else if (window.ChannelLock && typeof window.ChannelLock.openActionsModal === 'function') {
+                                window.ChannelLock.openActionsModal(gId, { context: 'outs' });
                             }
                         };
                     })(bGlobalId)
@@ -338,10 +342,12 @@ var OutsView = (function () {
                             }
                         };
                     })(stGlobalId),
-                    lock_click: (function (gId) {
+                    actions_click: (function (gId) {
                         return function () {
-                            if (typeof ChannelLock !== 'undefined' && typeof ChannelLock.toggleLock === 'function') {
-                                ChannelLock.toggleLock(gId);
+                            if (window.ChannelActionsModal && typeof window.ChannelActionsModal.open === 'function') {
+                                window.ChannelActionsModal.open(gId, { context: 'outs' });
+                            } else if (window.ChannelLock && typeof window.ChannelLock.openActionsModal === 'function') {
+                                window.ChannelLock.openActionsModal(gId, { context: 'outs' });
                             }
                         };
                     })(stGlobalId)
@@ -359,11 +365,14 @@ var OutsView = (function () {
             var masterVal = mStatePA.value || 0;
             var masterDb = typeof rawToDb === 'function' ? rawToDb(masterVal, !isDesktop, true) : `${masterVal}`;
 
+            var masterLockedPA = typeof window.ChannelLock !== 'undefined' && typeof window.ChannelLock.isLocked === 'function' ? window.ChannelLock.isLocked('master') : false;
+
             var masterStrip = new ChannelStrip({
                 id: 'master',
                 evtCh: 'master',
                 type: 'master',
                 isMaster: true,
+                isLocked: masterLockedPA,
                 layout: layout,
                 faderValue: masterVal,
                 dbValue: masterDb,
@@ -400,6 +409,13 @@ var OutsView = (function () {
                     solo_toggle: function () {
                         if (typeof clearAllSolos === 'function') {
                             clearAllSolos();
+                        }
+                    },
+                    actions_click: function () {
+                        if (window.ChannelActionsModal && typeof window.ChannelActionsModal.open === 'function') {
+                            window.ChannelActionsModal.open(52, { context: 'outs' });
+                        } else if (window.ChannelLock && typeof window.ChannelLock.openActionsModal === 'function') {
+                            window.ChannelLock.openActionsModal(52, { context: 'outs' });
                         }
                     },
                     header_click: function () {
@@ -504,6 +520,7 @@ var OutsView = (function () {
         updateChannel: updateChannel,
         updatePan: updatePan,
         updateName: updateName,
+        getStrip: function (id) { return _strips[id] || null; },
         deactivate: deactivate,
         isActive: isActive
     };

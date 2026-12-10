@@ -15,6 +15,7 @@ var ConfirmModal = (function () {
     var _isOpen = false;
     var _hasInput = false;
     var _customResult = null;
+    var _closeTimer = null;
     var _inputId = 'confirm-modal-input-' + Date.now();
     var _openedAt = 0;
 
@@ -77,27 +78,36 @@ var ConfirmModal = (function () {
         _isOpen = false;
         _root.classList.remove('confirm-modal-visible');
 
-        setTimeout(function () {
+        if (_closeTimer) {
+            clearTimeout(_closeTimer);
+        }
+
+        _closeTimer = setTimeout(function () {
+            _closeTimer = null;
             _root.style.display = 'none';
 
-            if (_resolve) {
-                if (_customResult !== null) {
+            var resolver = _resolve;
+            var hadInput = _hasInput;
+            var customRes = _customResult;
+
+            _resolve = null;
+            _hasInput = false;
+            _customResult = null;
+
+            if (resolver) {
+                if (customRes !== null) {
                     // Botões customizados: retorna o action
-                    _resolve(_customResult);
-                } else if (_hasInput) {
+                    resolver(customRes);
+                } else if (hadInput) {
                     // Com input: retorna { confirmed, value }
                     var input = document.getElementById(_inputId);
                     var value = input ? input.value : '';
-                    _resolve({ confirmed: !!result, value: value });
+                    resolver({ confirmed: !!result, value: value });
                 } else {
                     // Padrão: retorna boolean
-                    _resolve(result);
+                    resolver(result);
                 }
-                _resolve = null;
             }
-
-            _hasInput = false;
-            _customResult = null;
         }, 200);
     }
 
@@ -120,10 +130,23 @@ var ConfirmModal = (function () {
     function _show(options) {
         _buildDOM();
 
+        if (_closeTimer) {
+            clearTimeout(_closeTimer);
+            _closeTimer = null;
+        }
+
         // Fechar modal anterior se aberto
         if (_isOpen) {
+            _isOpen = false;
             _root.style.display = 'none';
             _root.classList.remove('confirm-modal-visible');
+            if (_resolve) {
+                var prevResolve = _resolve;
+                _resolve = null;
+                _hasInput = false;
+                _customResult = null;
+                prevResolve(false);
+            }
         }
 
         var opts = options || {};
@@ -131,6 +154,7 @@ var ConfirmModal = (function () {
         var message  = opts.message  || '';
         var type     = opts.type     || 'info';
         var icon     = opts.icon     || null;
+        var modalClass   = opts.modalClass   || '';
         var confirmText  = opts.confirmText  || 'CONFIRMAR';
         var cancelText   = opts.cancelText   || 'CANCELAR';
         var btnType      = opts.btnType      || type;
@@ -144,8 +168,8 @@ var ConfirmModal = (function () {
         // Título
         _headerEl.textContent = title;
 
-        // Variante de borda
-        _content.className = 'confirm-modal-content confirm-modal-content--' + type;
+        // Variante de borda + classe opcional do modal
+        _content.className = 'confirm-modal-content confirm-modal-content--' + type + (modalClass ? (' ' + modalClass) : '');
 
         // Body: mensagem + opcionalmente input + keyboard
         _bodyEl.innerHTML = '';
@@ -199,15 +223,36 @@ var ConfirmModal = (function () {
         var customButtons = opts.buttons || null;
 
         if (customButtons && customButtons.length > 0) {
-            // Botões customizados: cada um tem { label, type, action }
+            // Botões customizados: cada um tem { label, subtitle, type, action, disabled }
             _footerEl.style.flexDirection = 'column';
             customButtons.forEach(function (btnDef) {
+                var isDisabled = !!btnDef.disabled;
+                var classes = ['confirm-modal-btn', 'confirm-modal-btn--' + (btnDef.type || 'info')];
+                if (btnDef.subtitle) classes.push('confirm-modal-btn--with-sub');
+                if (isDisabled) classes.push('confirm-modal-btn--disabled');
+
                 var btn = _el('button', {
-                    className: 'confirm-modal-btn confirm-modal-btn--' + (btnDef.type || 'info'),
-                    textContent: btnDef.label || 'OK'
+                    type: 'button',
+                    className: classes.join(' ')
                 });
+                if (isDisabled) {
+                    btn.disabled = true;
+                }
+                if (btnDef.subtitle) {
+                    btn.appendChild(_el('span', {
+                        className: 'confirm-modal-btn-title',
+                        textContent: btnDef.label || 'OK'
+                    }));
+                    btn.appendChild(_el('span', {
+                        className: 'confirm-modal-btn-sub',
+                        textContent: btnDef.subtitle
+                    }));
+                } else {
+                    btn.textContent = btnDef.label || 'OK';
+                }
                 btn.style.flex = 'none';
                 btn.addEventListener('click', function () {
+                    if (isDisabled) return;
                     _customResult = btnDef.action || btnDef.label || 'ok';
                     _close(true);
                 });
@@ -268,3 +313,7 @@ var ConfirmModal = (function () {
         alert: _alert
     };
 })();
+
+if (typeof window !== 'undefined') {
+    window.ConfirmModal = ConfirmModal;
+}

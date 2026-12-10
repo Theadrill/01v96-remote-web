@@ -940,7 +940,7 @@
     font-size: 10px;
     user-select: none;
     cursor: pointer;
-    color: #888888;
+    color: var(--strip-desk-header-action-color, #9ca3af);
     opacity: 0;
     pointer-events: none;
     transition: opacity 0.15s ease, color 0.15s ease, background 0.15s ease;
@@ -952,20 +952,33 @@
     pointer-events: none;
 }
 
-.channel-strip-wrapper:hover .desk-slot-right,
-.channel-strip-wrapper.is-locked .desk-slot-right {
+.channel-strip-wrapper:hover .desk-slot-right {
     opacity: 0.85;
     pointer-events: auto;
 }
 
 .desk-slot-right:hover {
     opacity: 1;
-    color: #ef4444;
-    background: rgba(239, 68, 68, 0.15);
+    color: var(--strip-desk-header-action-hover-color, #ffffff);
+    background: var(--strip-desk-header-action-hover-bg, rgba(255, 255, 255, 0.14));
 }
 
-.desk-slot-right:hover svg {
-    filter: drop-shadow(0 0 3px rgba(239, 68, 68, 0.8));
+.channel-strip-wrapper.is-locked .desk-slot-right {
+    position: relative;
+    z-index: 55;
+    color: var(--strip-desk-header-lock-color, #ef4444);
+    opacity: 0.95;
+    pointer-events: auto;
+}
+
+.channel-strip-wrapper.is-locked .desk-slot-right:hover {
+    opacity: 1;
+    color: var(--strip-desk-header-lock-color, #ef4444);
+    background: var(--strip-desk-header-lock-hover-bg, rgba(239, 68, 68, 0.18));
+}
+
+.channel-strip-wrapper.is-locked .desk-slot-right:hover svg {
+    filter: drop-shadow(0 0 3px var(--strip-desk-header-lock-color, #ef4444));
 }
 
 .desk-ch-num {

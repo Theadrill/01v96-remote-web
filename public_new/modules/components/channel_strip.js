@@ -160,6 +160,30 @@ class ChannelStrip {
     }
 
     /**
+     * Retorna o SVG do botão de ações no cabeçalho Desktop (⋮ quando livre, cadeado quando travado)
+     * @param {boolean} isLocked
+     * @returns {string}
+     * @private
+     */
+    _getHeaderActionIconHTML(isLocked) {
+        if (isLocked) {
+            return `
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+                    <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+                </svg>
+            `;
+        }
+        return `
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <circle cx="12" cy="5" r="2.2"></circle>
+                <circle cx="12" cy="12" r="2.2"></circle>
+                <circle cx="12" cy="19" r="2.2"></circle>
+            </svg>
+        `;
+    }
+
+    /**
      * Constrói o HTML estrutural para o layout Desktop (Compacto, Gap Zero, 7 Zonas)
      * @returns {string}
      * @private
@@ -214,11 +238,8 @@ class ChannelStrip {
             <div class="desk-label-wrapper ${cfg.onState ? 'label-on' : ''}">
                 <span class="desk-slot-left"></span>
                 <span class="desk-ch-num">${this._getHeaderTitle()}</span>
-                <span class="desk-slot-right" title="${cfg.isLocked ? 'Canal Travado' : 'Travar Canal'}">
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-                        <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
-                        <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
-                    </svg>
+                <span class="desk-slot-right" role="button" aria-label="${cfg.isLocked ? 'Canal Travado — Operações do Canal' : 'Operações do Canal'}" title="${cfg.isLocked ? 'Canal Travado — Operações do Canal' : 'Operações do Canal'}">
+                    ${this._getHeaderActionIconHTML(cfg.isLocked)}
                 </span>
             </div>
 
@@ -746,17 +767,13 @@ class ChannelStrip {
             });
         }
 
-        // 7. Ação de Trava / Destrava (Lock)
-        if (els.lockSlot) {
-            els.lockSlot.addEventListener('click', (e) => {
+        // 7. Ação de Operações do Canal no cabeçalho Desktop (⋮ / Cadeado)
+        const lockSlot = els.lockSlot || this.element.querySelector('.desk-slot-right, .desk-label-lock');
+        if (lockSlot) {
+            lockSlot.addEventListener('click', (e) => {
+                e.preventDefault();
                 e.stopPropagation();
-                this._emitEvent('lock_click', { isLocked: this.config.isLocked, target: 'slot' });
-            });
-        }
-        if (els.lockBadgeBtn) {
-            els.lockBadgeBtn.addEventListener('click', (e) => {
-                e.stopPropagation();
-                this._emitEvent('lock_click', { isLocked: this.config.isLocked, target: 'badge' });
+                this._openChannelActions('slot');
             });
         }
 
@@ -833,38 +850,29 @@ class ChannelStrip {
             });
         }
 
-        // 14. Clique no Cadeado / Lock Slot (Desktop)
-        const lockSlot = els.lockSlot || this.element.querySelector('.desk-slot-right, .desk-label-lock');
-        if (lockSlot) {
-            lockSlot.addEventListener('click', (e) => {
-                e.stopPropagation();
-                this._emitEvent('lock_click', { channel: this.config.evtCh });
-            });
-        }
-
-        // 15. Interação no Overlay de Travamento (Desktop vs Mobile)
+        // 14. Interação no Overlay de Travamento (Desktop vs Mobile)
         const lockOverlay = els.lockOverlay || this.element.querySelector('.desk-lock-overlay, .mobile-lock-overlay');
         if (lockOverlay) {
             this._bindLockOverlayInteraction(lockOverlay);
         }
 
-        // 16. Long-Press Mobile no Card, Header e Área do Trilho do Fader (Travar/Renomear)
+        // 15. Botão direito Desktop e Long-Press Mobile (Modal Unificado de Operações)
         const isMacroCard = this.config.mode === 'macro' ||
             this.config.mode === 'macro_aux' ||
             this.config.mode === 'macro_musician' ||
             (this.config.type && this.config.type.startsWith('macro')) ||
             this.config.isVolumeGeral === true;
 
+        if (this.config.layout === 'desktop' && !isMacroCard && !cfg.isDisabled && this.element) {
+            this.element.addEventListener('contextmenu', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                this._openChannelActions('contextmenu');
+            });
+        }
+
         if (this.config.layout === 'mobile' && !isMacroCard) {
-            const openModal = () => {
-                const actionTarget = this._getActionTarget();
-                if (typeof ChannelLock !== 'undefined' && typeof ChannelLock.openActionsModal === 'function') {
-                    ChannelLock.openActionsModal(actionTarget);
-                } else if (typeof window.openChannelActionsModal === 'function') {
-                    const lockId = typeof window.getChannelLockId === 'function' ? window.getChannelLockId(actionTarget) : null;
-                    if (lockId) window.openChannelActionsModal(lockId);
-                }
-            };
+            const openModal = () => this._openChannelActions('longpress');
 
             const rawTargets = [
                 els.headerNum,
@@ -1558,6 +1566,43 @@ class ChannelStrip {
         return cfg.evtCh;
     }
 
+    /**
+     * Abre o modal unificado de operações do canal (ou emite callback customizado)
+     * @param {string} [source='slot'] Origem da interação ('slot', 'badge', 'contextmenu', 'longpress', 'overlay_longpress', 'overlay_doubletap')
+     * @private
+     */
+    _openChannelActions(source = 'slot') {
+        if (typeof musicianMode !== 'undefined' && musicianMode) return;
+        const actionTarget = this._getActionTarget();
+
+        if (typeof this.config.callbacks.actions_click === 'function') {
+            this._emitEvent('actions_click', {
+                channel: actionTarget,
+                isLocked: this.config.isLocked,
+                target: source
+            });
+            return;
+        }
+
+        if (typeof this.config.callbacks.lock_click === 'function') {
+            this._emitEvent('lock_click', {
+                channel: actionTarget,
+                isLocked: this.config.isLocked,
+                target: source
+            });
+            return;
+        }
+
+        if (window.ChannelActionsModal && typeof window.ChannelActionsModal.open === 'function') {
+            window.ChannelActionsModal.open(actionTarget);
+        } else if (window.ChannelLock && typeof window.ChannelLock.openActionsModal === 'function') {
+            window.ChannelLock.openActionsModal(actionTarget);
+        } else if (typeof window.openChannelActionsModal === 'function') {
+            const lockId = typeof window.getChannelLockId === 'function' ? window.getChannelLockId(actionTarget) : null;
+            if (lockId) window.openChannelActionsModal(lockId);
+        }
+    }
+
     _bindLockOverlayInteraction(overlay) {
         if (!overlay) return;
 
@@ -1566,28 +1611,15 @@ class ChannelStrip {
             badge.addEventListener('click', (e) => {
                 e.preventDefault();
                 e.stopPropagation();
-                const actionTarget = this._getActionTarget();
-                if (typeof ChannelLock !== 'undefined' && typeof ChannelLock.toggleLock === 'function') {
-                    ChannelLock.toggleLock(actionTarget);
-                } else if (typeof window.confirmToggleChannelLock === 'function') {
-                    const lockId = typeof window.getChannelLockId === 'function' ? window.getChannelLockId(actionTarget) : null;
-                    if (lockId) window.confirmToggleChannelLock(lockId);
-                }
-                this._emitEvent('lock_click', { channel: actionTarget });
+                this._openChannelActions('badge');
             });
         } else {
-            // SOMENTE MOBILE: Long-Press (> 500ms) e Double-Tap (<= 350ms) para exibir o modal de opções
-            const openModal = () => {
-                const actionTarget = this._getActionTarget();
-                if (typeof ChannelLock !== 'undefined' && typeof ChannelLock.openActionsModal === 'function') {
-                    ChannelLock.openActionsModal(actionTarget);
-                } else if (typeof window.openChannelActionsModal === 'function') {
-                    const lockId = typeof window.getChannelLockId === 'function' ? window.getChannelLockId(actionTarget) : null;
-                    if (lockId) window.openChannelActionsModal(lockId);
-                }
-            };
-
-            this._bindGesture(overlay, openModal, openModal);
+            // SOMENTE MOBILE: Long-Press (> 500ms) e Double-Tap (<= 350ms) para exibir o modal de operações
+            this._bindGesture(
+                overlay,
+                () => this._openChannelActions('overlay_longpress'),
+                () => this._openChannelActions('overlay_doubletap')
+            );
         }
     }
 
@@ -1602,6 +1634,13 @@ class ChannelStrip {
 
         root.classList.toggle('is-locked', !!isLocked);
         root.classList.toggle('channel-locked', !!isLocked);
+
+        if (this.elements.lockSlot) {
+            this.elements.lockSlot.innerHTML = this._getHeaderActionIconHTML(!!isLocked);
+            const actionTitle = isLocked ? 'Canal Travado — Operações do Canal' : 'Operações do Canal';
+            this.elements.lockSlot.title = actionTitle;
+            this.elements.lockSlot.setAttribute('aria-label', actionTitle);
+        }
 
         let overlay = root.querySelector('.desk-lock-overlay, .mobile-lock-overlay');
         if (isLocked) {

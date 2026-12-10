@@ -135,10 +135,12 @@ var MainView = (function () {
                             }
                         };
                     })(i, isPaired),
-                    lock_click: (function (chIdx) {
+                    actions_click: (function (chIdx) {
                         return function () {
-                            if (typeof ChannelLock !== 'undefined' && typeof ChannelLock.toggleLock === 'function') {
-                                ChannelLock.toggleLock(chIdx);
+                            if (window.ChannelActionsModal && typeof window.ChannelActionsModal.open === 'function') {
+                                window.ChannelActionsModal.open(chIdx, { context: 'main' });
+                            } else if (window.ChannelLock && typeof window.ChannelLock.openActionsModal === 'function') {
+                                window.ChannelLock.openActionsModal(chIdx, { context: 'main' });
                             }
                         };
                     })(i),
@@ -210,6 +212,8 @@ var MainView = (function () {
         var mVal = mState.value || 0;
         var mDb = typeof rawToDb === 'function' ? rawToDb(mVal, !isDesktop, true) : `${mVal}`;
 
+        var masterLocked = typeof window.ChannelLock !== 'undefined' && typeof window.ChannelLock.isLocked === 'function' ? window.ChannelLock.isLocked('master') : false;
+
         var masterConfig = {
             id: 'master',
             evtCh: 'master',
@@ -217,6 +221,7 @@ var MainView = (function () {
             name: 'ST',
             type: 'master',
             isMaster: true,
+            isLocked: masterLocked,
             layout: layout,
             colorBand: 'wine',
             faderValue: mVal,
@@ -249,6 +254,13 @@ var MainView = (function () {
                 meters_config_click: function () {
                     if (typeof openMeterConfigModal === 'function') {
                         openMeterConfigModal('master');
+                    }
+                },
+                actions_click: function () {
+                    if (window.ChannelActionsModal && typeof window.ChannelActionsModal.open === 'function') {
+                        window.ChannelActionsModal.open(52, { context: 'main' });
+                    } else if (window.ChannelLock && typeof window.ChannelLock.openActionsModal === 'function') {
+                        window.ChannelLock.openActionsModal(52, { context: 'main' });
                     }
                 },
                 header_click: function () {

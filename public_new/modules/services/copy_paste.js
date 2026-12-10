@@ -19,32 +19,107 @@ window.isCopyPasteAllowedForView = function(viewMode) {
     return !window.COPY_PASTE_BLACKLIST.includes(viewMode);
 };
 
+function escapeHtml(str) {
+    return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function compactUpper(str) {
+    return String(str || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
+function normalizeChannelId(chOrId) {
+    if (chOrId === null || chOrId === undefined) return null;
+    if (typeof chOrId === 'number') {
+        return !isNaN(chOrId) ? chOrId : null;
+    }
+    if (typeof chOrId === 'string') {
+        const trimmed = chOrId.trim();
+        if (!trimmed) return null;
+        const lower = trimmed.toLowerCase();
+        if (lower === 'master' || lower === "'master'") return 52;
+        if (/^m[0-7]$/.test(lower)) return 36 + parseInt(lower.substring(1), 10);
+        if (/^b[0-7]$/.test(lower)) return 44 + parseInt(lower.substring(1), 10);
+        if (/^st[0-3]$/.test(lower)) return 60 + (parseInt(lower.substring(2), 10) * 2);
+
+        const upper = trimmed.toUpperCase();
+        if (upper === 'MASTER') return 52;
+        if (/^CH([1-9]|[12]\d|3[0-2])$/.test(upper)) return parseInt(upper.substring(2), 10) - 1;
+        if (/^MIX[1-8]$/.test(upper)) return 35 + parseInt(upper.substring(3), 10);
+        if (/^BUS[1-8]$/.test(upper)) return 43 + parseInt(upper.substring(3), 10);
+
+        const parsed = parseInt(trimmed, 10);
+        return !isNaN(parsed) ? parsed : null;
+    }
+    return null;
+}
+
+function supportsEQCopy(ch) {
+    const id = normalizeChannelId(ch);
+    if (id === null) return false;
+    return (id >= 0 && id <= 31) || (id >= 36 && id <= 43) || (id >= 44 && id <= 51) || id === 52 || (id >= 60 && id <= 67);
+}
+
+function supportsFullChannelCopy(ch) {
+    const id = normalizeChannelId(ch);
+    if (id === null) return false;
+    return (id >= 0 && id <= 31) || (id >= 60 && id <= 67);
+}
+
 // Helper para obter o nome dinâmico da mix (ex: MIX 1 ou MIX 1 (Voz))
 function getMixDisplayName(mixNumber) {
     let name = 'MIX ' + mixNumber;
     const globalMixId = 35 + mixNumber;
     if (window.resolvedNames && window.resolvedNames[globalMixId] && typeof window.resolvedNames[globalMixId].name === 'string') {
-        const mName = window.resolvedNames[globalMixId].name;
-        name = mName ? ('MIX ' + mixNumber + ' (' + mName + ')') : ('MIX ' + mixNumber);
+        const mName = window.resolvedNames[globalMixId].name.trim();
+        name = (mName && compactUpper(mName) !== compactUpper(name)) ? ('MIX ' + mixNumber + ' (' + mName + ')') : ('MIX ' + mixNumber);
     } else if (typeof mixesState !== 'undefined' && mixesState[mixNumber - 1] && mixesState[mixNumber - 1].name) {
-        name = 'MIX ' + mixNumber + ' (' + mixesState[mixNumber - 1].name + ')';
+        const sName = String(mixesState[mixNumber - 1].name).trim();
+        name = (sName && compactUpper(sName) !== compactUpper(name)) ? ('MIX ' + mixNumber + ' (' + sName + ')') : ('MIX ' + mixNumber);
     }
     return name;
 }
 
-function getChannelDisplayName(ch) {
+function getChannelDisplayName(chOrId) {
+    const ch = normalizeChannelId(chOrId);
+    if (ch === null) return '';
     if (ch >= 36 && ch <= 43) {
         return getMixDisplayName(ch - 35);
     }
     let name = '';
+    let hasResolved = false;
     const stateRef = typeof getChannelStateById === 'function' ? getChannelStateById(ch) : null;
     if (window.resolvedNames && window.resolvedNames[ch] && typeof window.resolvedNames[ch].name === 'string') {
-        name = window.resolvedNames[ch].name;
-    } else if (stateRef && stateRef.name) {
-        name = stateRef.name;
+        name = window.resolvedNames[ch].name.trim();
+        hasResolved = true;
+    } else if (stateRef && typeof stateRef.name === 'string' && stateRef.name) {
+        name = stateRef.name.trim();
     }
-    const label = typeof getChannelLabel === 'function' ? getChannelLabel(ch) : ('CH ' + (ch + 1));
-    return name ? (label + ' (' + name + ')') : label;
+
+    let label;
+    if (ch >= 0 && ch <= 31 && stateRef && stateRef.paired && ch % 2 === 0) {
+        label = 'CH ' + (ch + 1) + ' + ' + (ch + 2);
+    } else if (typeof window.getChannelLabel === 'function') {
+        label = window.getChannelLabel(ch);
+    } else if (ch === 52) {
+        label = 'MASTER';
+    } else if (ch >= 44 && ch <= 51) {
+        label = 'BUS ' + (ch - 43);
+    } else if (ch >= 60 && ch <= 67) {
+        label = 'ST IN ' + (Math.floor((ch - 60) / 2) + 1);
+    } else {
+        label = 'CH ' + (ch + 1);
+    }
+
+    const isDefaultMaster = (ch === 52 && !hasResolved && name.toUpperCase() === 'ST');
+    if (name && compactUpper(name) !== compactUpper(label) && !isDefaultMaster) {
+        return label + ' (' + name + ')';
+    }
+    return label;
 }
 
 // Buffer de Clipboard Contextual
@@ -122,7 +197,7 @@ function executePasteSendsOnFaders(targetMix) {
     var sourceName = window.contextClipboard.sourceName;
     var targetName = getMixDisplayName(targetMix);
 
-    ConfirmModal.show({
+    window.ConfirmModal.show({
         title: 'Colar Mix / Fone',
         message: 'Deseja colar as definições da <b>' + sourceName + '</b> na <b>' + targetName + '</b>?<br><br><small style="color:#aaa;">Os 32 canais receberão os mesmos níveis e estados ON/OFF.</small>',
         type: 'primary',
@@ -151,7 +226,7 @@ function executePasteSendsOnFaders(targetMix) {
                     var fader = document.getElementById('aux_f_ch_' + ch);
                     var valDisplay = document.getElementById('aux_v_ch_' + ch);
                     if (fader) fader.value = item.level;
-                    if (valDisplay) valDisplay.innerText = rawToDb(item.level);
+                    if (valDisplay) valDisplay.innerText = typeof window.rawToDb === 'function' ? window.rawToDb(item.level) : item.level;
                 }
             });
 
@@ -224,7 +299,7 @@ function executePasteInputChannelAuxSends(targetCh) {
     var sourceName = window.contextClipboard.sourceName;
     var targetName = getChannelDisplayName(targetCh);
 
-    ConfirmModal.show({
+    window.ConfirmModal.show({
         title: 'Colar Envios AUX do Canal',
         message: 'Deseja colar os envios AUX de <b>' + sourceName + '</b> em <b>' + targetName + '</b>?<br><br><small style="color:#aaa;">Os 8 envios AUX receberão os mesmos níveis e estados ON/OFF.</small>',
         type: 'primary',
@@ -253,7 +328,7 @@ function executePasteInputChannelAuxSends(targetCh) {
                         var fader = document.getElementById('aux_f_' + item.aux);
                         var valDisplay = document.getElementById('aux_v_' + item.aux);
                         if (fader) fader.value = item.level;
-                        if (valDisplay) valDisplay.innerText = rawToDb(item.level);
+                        if (valDisplay) valDisplay.innerText = typeof window.rawToDb === 'function' ? window.rawToDb(item.level) : item.level;
                     }
                 }
             });
@@ -324,7 +399,7 @@ function executePasteDynamics(targetCh) {
     var sourceName = window.contextClipboard.sourceName;
     var targetName = getChannelDisplayName(targetCh);
 
-    ConfirmModal.show({
+    window.ConfirmModal.show({
         title: 'Colar Definições de Dinâmica',
         message: 'Deseja colar as definições de Dinâmica de <b>' + sourceName + '</b> em <b>' + targetName + '</b>?<br><br><small style="color:#aaa;">Os parâmetros de Gate e Compressor serão aplicados.</small>',
         type: 'primary',
@@ -350,7 +425,7 @@ function executePasteDynamics(targetCh) {
         // Compressor
         if (window.contextClipboard.data.comp) {
             state.comp = JSON.parse(JSON.stringify(window.contextClipboard.data.comp));
-            var prefix = getChannelParamPrefix(targetCh);
+            var prefix = typeof window.getChannelParamPrefix === 'function' ? window.getChannelParamPrefix(targetCh) : 'kInput';
             commands.push({ type: prefix + 'Comp/kCompOn', channel: targetCh, value: state.comp.on ? 1 : 0 });
             commands.push({ type: prefix + 'Comp/kCompThreshold', channel: targetCh, value: state.comp.thresh });
             commands.push({ type: prefix + 'Comp/kCompRatio', channel: targetCh, value: state.comp.ratio });
@@ -474,7 +549,7 @@ function copyRouting(ch) {
     };
 
     if (hasInsertOut) {
-        ConfirmModal.show({
+        window.ConfirmModal.show({
             title: 'Aviso de Cópia',
             message: 'ROUTING de <b>' + sourceName + '</b> copiado!<br><br><small style="color:#aaa;">Nota: O <b>Insert Out</b> não foi copiado pois depende de uma porta de saída física única na mesa.</small>',
             type: 'info',
@@ -493,7 +568,7 @@ function executePasteRouting(targetCh) {
     var sourceName = window.contextClipboard.sourceName;
     var targetName = getChannelDisplayName(targetCh);
 
-    ConfirmModal.show({
+    window.ConfirmModal.show({
         title: 'Colar Definições de Routing',
         message: 'Deseja colar as definições de Routing de <b>' + sourceName + '</b> em <b>' + targetName + '</b>?<br><br><small style="color:#aaa;">Patch, Pan, Buses, Stereo e Configuração de Insert serão aplicados.</small>',
         type: 'primary',
@@ -587,7 +662,7 @@ window.copyActiveContext = function() {
         return;
     }
     if (activeConfigChannel !== null && activeConfigTab === 'eq') {
-        copyEQ(activeConfigChannel);
+        openChannelCopyOptions(activeConfigChannel);
         return;
     }
     if (activeConfigChannel !== null && ((activeConfigChannel >= 0 && activeConfigChannel <= 31) || (activeConfigChannel >= 44 && activeConfigChannel <= 51) || (activeConfigChannel >= 60 && activeConfigChannel <= 67)) && activeConfigTab === 'etc') {
@@ -675,26 +750,157 @@ window.updateCopyPasteUIState = function() {
 // Motor de Copiar/Colar Contextual — EQ e Canal Inteiro
 // ============================================================
 
-window.copyEQ = function(ch) {
-    ConfirmModal.show({
+function getChannelClipboardInfo() {
+    var clip = window.contextClipboard;
+    if (!clip || !clip.data) return null;
+    if (clip.type !== 'eq' && clip.type !== 'full_channel') return null;
+    return {
+        type: clip.type,
+        sourceId: clip.sourceId,
+        sourceName: clip.sourceName || '',
+        kindLabel: clip.type === 'full_channel' ? 'CANAL' : 'EQ'
+    };
+}
+
+function canPasteToChannel(targetChOrId) {
+    var targetCh = normalizeChannelId(targetChOrId);
+    if (targetCh === null) return false;
+    var clip = window.contextClipboard;
+    if (!clip || !clip.data) return false;
+    if (clip.type === 'eq') {
+        return supportsEQCopy(targetCh);
+    }
+    if (clip.type === 'full_channel') {
+        return supportsFullChannelCopy(targetCh);
+    }
+    return false;
+}
+
+function syncChannelUIAfterPaste(targetCh, kind) {
+    var state = typeof getChannelStateById === 'function' ? getChannelStateById(targetCh) : null;
+
+    // 1. Se o editor de canal estiver aberto no canal destino na aba EQ, atualiza engine/controles reais
+    if (typeof activeConfigChannel !== 'undefined' && activeConfigChannel === targetCh &&
+        typeof activeConfigTab !== 'undefined' && activeConfigTab === 'eq') {
+        if (typeof window.initEQEngine === 'function') {
+            window.initEQEngine(targetCh);
+        }
+        if (typeof window.updateEQFadersUI === 'function') {
+            window.updateEQFadersUI();
+        }
+        var eqOn = !!(state && state.eq && state.eq.on);
+        var sideBtnOn = document.getElementById('sideBtnEQOn');
+        if (sideBtnOn) sideBtnOn.classList.toggle('on-active', eqOn);
+        var headerBtnOn = document.getElementById('headerBtnEQOn');
+        if (headerBtnOn) headerBtnOn.classList.toggle('on-active', eqOn);
+
+        var isPhase = !!(state && state.phase);
+        var sideBtnPhase = document.getElementById('sideBtnPhase');
+        if (sideBtnPhase) {
+            sideBtnPhase.classList.toggle('phase-inv', isPhase);
+            sideBtnPhase.classList.toggle('phase-norm', !isPhase);
+        }
+        var headerBtnPhase = document.getElementById('headerBtnPhase');
+        if (headerBtnPhase) {
+            headerBtnPhase.classList.toggle('phase-inv', isPhase);
+            headerBtnPhase.classList.toggle('phase-norm', !isPhase);
+        }
+    }
+
+    if (kind !== 'full_channel' || !state) return;
+
+    // 2. Atualiza MainView sem alterar ON/mute (Live Safe)
+    if (typeof MainView !== 'undefined') {
+        if (typeof MainView.updateChannel === 'function') {
+            MainView.updateChannel(targetCh, state.value, undefined, undefined);
+        }
+        if (typeof MainView.updatePan === 'function' && state.pan !== undefined) {
+            MainView.updatePan(targetCh, state.pan);
+        }
+        if (typeof MainView.getStrip === 'function') {
+            var mainStrip = MainView.getStrip(targetCh);
+            if (mainStrip && typeof mainStrip.refreshPatch === 'function') {
+                mainStrip.refreshPatch();
+            }
+        }
+    }
+
+    // 3. Atualiza OutsView sem alterar ON/mute
+    if (typeof OutsView !== 'undefined') {
+        if (typeof OutsView.updateChannel === 'function') {
+            OutsView.updateChannel(targetCh, state.value, undefined, undefined);
+        }
+        if (typeof OutsView.updatePan === 'function' && state.pan !== undefined) {
+            OutsView.updatePan(targetCh, state.pan);
+        }
+        if (typeof OutsView.getStrip === 'function') {
+            var outStrip = OutsView.getStrip(targetCh);
+            if (outStrip && typeof outStrip.refreshPatch === 'function') {
+                outStrip.refreshPatch();
+            }
+        }
+    }
+
+    // 4. Atualiza mini-fader no ChannelSetupCore se o canal destino estiver aberto
+    if (window.ChannelSetupCore && typeof window.ChannelSetupCore.getActiveChannel === 'function' &&
+        window.ChannelSetupCore.getActiveChannel() === targetCh) {
+        if (typeof window.ChannelSetupCore.updateChannel === 'function') {
+            window.ChannelSetupCore.updateChannel(targetCh, state.value, undefined, undefined);
+        }
+        if (typeof window.ChannelSetupCore.updatePan === 'function' && state.pan !== undefined) {
+            window.ChannelSetupCore.updatePan(targetCh, state.pan, 'L');
+        }
+        if (typeof window.ChannelSetupCore.updatePatch === 'function') {
+            window.ChannelSetupCore.updatePatch(targetCh);
+        }
+    }
+}
+
+function openChannelCopyOptions(chOrId) {
+    var ch = normalizeChannelId(chOrId);
+    if (ch === null || !supportsEQCopy(ch)) return undefined;
+
+    var sourceName = getChannelDisplayName(ch);
+    var allowFull = supportsFullChannelCopy(ch);
+
+    var buttons = [
+        { label: 'COPIAR APENAS EQ', type: 'info', action: 'eq' }
+    ];
+    if (allowFull) {
+        buttons.push({ label: 'COPIAR CANAL TODO', type: 'primary', action: 'full' });
+    }
+    buttons.push({ label: 'CANCELAR', type: 'secondary', action: 'cancel' });
+
+    var msg = 'O que você deseja copiar de <b>' + escapeHtml(sourceName) + '</b>?';
+    if (!allowFull) {
+        msg += '<br><br><small style="color:#aaa;">Cópia de canal completo está disponível para canais de entrada.</small>';
+    }
+
+    var modalApi = window.ConfirmModal;
+    if (!modalApi || typeof modalApi.show !== 'function') return undefined;
+
+    return modalApi.show({
         title: 'Opções de Cópia',
-        message: 'O que você deseja copiar deste canal?',
+        message: msg,
         type: 'info',
-        buttons: [
-            { label: 'COPIAR APENAS EQ', type: 'info', action: 'eq' },
-            { label: 'COPIAR CANAL TODO', type: 'primary', action: 'full' },
-            { label: 'CANCELAR', type: 'secondary', action: 'cancel' }
-        ]
+        buttons: buttons
     }).then(function(result) {
         if (result === 'eq') {
             window.executeCopyEQOnly(ch);
-        } else if (result === 'full') {
+        } else if (result === 'full' && allowFull) {
             window.executeCopyFullChannel(ch);
         }
+        return result;
     });
+}
+
+window.copyEQ = function(ch) {
+    return openChannelCopyOptions(ch);
 };
 
-window.executeCopyEQOnly = function(ch) {
+window.executeCopyEQOnly = function(chOrId) {
+    var ch = normalizeChannelId(chOrId);
+    if (ch === null) return;
     var state = getChannelStateById(ch);
     if (!state) return;
 
@@ -724,7 +930,9 @@ window.executeCopyEQOnly = function(ch) {
     window.updateCopyPasteUIState();
 };
 
-window.executeCopyFullChannel = function(ch) {
+window.executeCopyFullChannel = function(chOrId) {
+    var ch = normalizeChannelId(chOrId);
+    if (ch === null || !supportsFullChannelCopy(ch)) return;
     var state = getChannelStateById(ch);
     if (!state) return;
 
@@ -794,9 +1002,9 @@ window.executeCopyFullChannel = function(ch) {
     }
 
     if (hasInsertOut) {
-        ConfirmModal.show({
+        window.ConfirmModal.show({
             title: 'Aviso de Cópia',
-            message: 'CANAL <b>' + sourceName + '</b> copiado!<br><br><small style="color:#aaa;">Nota: O <b>Insert Out</b> não foi copiado pois depende de uma porta de saída física única na mesa.</small>',
+            message: 'CANAL <b>' + escapeHtml(sourceName) + '</b> copiado!<br><br><small style="color:#aaa;">Nota: O <b>Insert Out</b> não foi copiado pois depende de uma porta de saída física única na mesa.</small>',
             type: 'info',
             confirmText: 'OK',
             showCancel: false
@@ -809,13 +1017,18 @@ window.executeCopyFullChannel = function(ch) {
     window.updateCopyPasteUIState();
 };
 
-function executePasteEQOnly(targetCh) {
+function executePasteEQOnly(targetChOrId) {
+    var targetCh = normalizeChannelId(targetChOrId);
+    if (targetCh === null) return;
     var sourceName = window.contextClipboard.sourceName;
     var targetName = getChannelDisplayName(targetCh);
 
-    ConfirmModal.show({
+    var modalApi = window.ConfirmModal;
+    if (!modalApi || typeof modalApi.show !== 'function') return;
+
+    modalApi.show({
         title: 'Colar Equalizador',
-        message: 'Deseja colar as definições de EQ de <b>' + sourceName + '</b> em <b>' + targetName + '</b>?',
+        message: 'Deseja colar as definições de EQ de <b>' + escapeHtml(sourceName) + '</b> em <b>' + escapeHtml(targetName) + '</b>?',
         type: 'primary',
         confirmText: 'SIM, COLAR',
         cancelText: 'CANCELAR'
@@ -824,7 +1037,8 @@ function executePasteEQOnly(targetCh) {
 
         var data = window.contextClipboard.data;
         var state = getChannelStateById(targetCh);
-        var prefix = getChannelParamPrefix(targetCh);
+        if (!state) return;
+        var prefix = typeof window.getChannelParamPrefix === 'function' ? window.getChannelParamPrefix(targetCh) : 'kInput';
         var commands = [];
 
         if (data.bands) {
@@ -858,10 +1072,12 @@ function executePasteEQOnly(targetCh) {
         }
 
         if (data.mode !== undefined) {
+            if (!state.eq) state.eq = {};
             state.eq.mode = data.mode;
             commands.push({ type: prefix + 'EQ/kEQMode', channel: targetCh, value: data.mode });
         }
         if (data.on !== undefined) {
+            if (!state.eq) state.eq = {};
             state.eq.on = !!data.on;
             commands.push({ type: prefix + 'EQ/kEQOn', channel: targetCh, value: data.on ? 1 : 0 });
         }
@@ -869,19 +1085,13 @@ function executePasteEQOnly(targetCh) {
             state.att = data.att;
             commands.push({ type: prefix + 'Attenuator/kAtt', channel: targetCh, value: data.att });
         }
-        if (data.phase !== undefined && targetCh <= 31) {
+        if (data.phase !== undefined && targetCh >= 0 && targetCh <= 31) {
             state.phase = !!data.phase;
             commands.push({ type: 'kInputPhase/kPhase', channel: targetCh, value: data.phase ? 1 : 0 });
         }
 
         dispatchThrottledCommands(commands, function() {
-            if (activeConfigChannel === targetCh && activeConfigTab === 'eq') {
-                if (typeof drawEQ === 'function') drawEQ();
-                var sideBtnOn = document.getElementById('sideBtnEQOn');
-                if (sideBtnOn) sideBtnOn.classList.toggle('on-active', !!state.eq.on);
-                var headerBtnOn = document.getElementById('headerBtnEQOn');
-                if (headerBtnOn) headerBtnOn.classList.toggle('on-active', !!state.eq.on);
-            }
+            syncChannelUIAfterPaste(targetCh, 'eq');
             if (typeof OverlayInfo !== 'undefined') {
                 OverlayInfo.show('success', CLIPBOARD_MESSAGES.pasted('EQ DE ' + targetName));
             }
@@ -889,13 +1099,18 @@ function executePasteEQOnly(targetCh) {
     });
 }
 
-function executePasteFullChannel(targetCh) {
+function executePasteFullChannel(targetChOrId) {
+    var targetCh = normalizeChannelId(targetChOrId);
+    if (targetCh === null || !supportsFullChannelCopy(targetCh)) return;
     var sourceName = window.contextClipboard.sourceName;
     var targetName = getChannelDisplayName(targetCh);
 
-    ConfirmModal.show({
+    var modalApi = window.ConfirmModal;
+    if (!modalApi || typeof modalApi.show !== 'function') return;
+
+    modalApi.show({
         title: 'Colar Canal Inteiro',
-        message: 'Deseja colar <b>TODOS OS PARÂMETROS</b> de <b>' + sourceName + '</b> em <b>' + targetName + '</b>?<br><br><small style="color:#aaa;">Fader, Pan, EQ, Dinâmica, Envios AUX e Routing serão sobrescritos.</small>',
+        message: 'Deseja colar <b>TODOS OS PARÂMETROS</b> de <b>' + escapeHtml(sourceName) + '</b> em <b>' + escapeHtml(targetName) + '</b>?<br><br><small style="color:#aaa;">Fader, Pan, EQ, Dinâmica, Envios AUX e Routing serão sobrescritos.</small>',
         type: 'primary',
         confirmText: 'SIM, COLAR TUDO',
         cancelText: 'CANCELAR'
@@ -904,7 +1119,8 @@ function executePasteFullChannel(targetCh) {
 
         var data = window.contextClipboard.data;
         var state = getChannelStateById(targetCh);
-        var prefix = getChannelParamPrefix(targetCh);
+        if (!state) return;
+        var prefix = typeof window.getChannelParamPrefix === 'function' ? window.getChannelParamPrefix(targetCh) : 'kInput';
         var commands = [];
 
         // Strip
@@ -920,7 +1136,7 @@ function executePasteFullChannel(targetCh) {
             state.att = data.att;
             commands.push({ type: prefix + 'Attenuator/kAtt', channel: targetCh, value: data.att });
         }
-        if (data.phase !== undefined) {
+        if (data.phase !== undefined && targetCh >= 0 && targetCh <= 31) {
             state.phase = !!data.phase;
             commands.push({ type: 'kInputPhase/kPhase', channel: targetCh, value: data.phase ? 1 : 0 });
         }
@@ -929,6 +1145,10 @@ function executePasteFullChannel(targetCh) {
         if (data.patch !== null && data.patch !== undefined) {
             state.patch = data.patch;
             commands.push({ type: 'kChannelInput/kChannelIn', channel: targetCh, value: data.patch });
+            if (window.PatchRegistry && typeof window.PatchRegistry.setInputPatch === 'function') {
+                var logicCh = (targetCh >= 60 && targetCh <= 67) ? (32 + (targetCh - 60)) : targetCh;
+                window.PatchRegistry.setInputPatch(logicCh, data.patch);
+            }
         }
 
         // Stereo
@@ -1009,9 +1229,7 @@ function executePasteFullChannel(targetCh) {
         }
 
         dispatchThrottledCommands(commands, function() {
-            if (activeConfigChannel === targetCh && activeConfigTab === 'eq') {
-                if (typeof drawEQ === 'function') drawEQ();
-            }
+            syncChannelUIAfterPaste(targetCh, 'full_channel');
             if (typeof OverlayInfo !== 'undefined') {
                 OverlayInfo.show('success', CLIPBOARD_MESSAGES.pasted('CANAL ' + targetName));
             }
@@ -1019,8 +1237,50 @@ function executePasteFullChannel(targetCh) {
     });
 }
 
-window.pasteClipboard = function(ch) {
-    if (window.contextClipboard && typeof window.contextClipboard.pasteHandler === 'function' && (window.contextClipboard.type === 'eq' || window.contextClipboard.type === 'full_channel')) {
-        window.contextClipboard.pasteHandler(ch);
+function pasteToChannel(targetChOrId) {
+    var targetCh = normalizeChannelId(targetChOrId);
+    if (targetCh === null) return false;
+
+    if (window.ChannelLock && typeof window.ChannelLock.isLocked === 'function' && window.ChannelLock.isLocked(targetCh)) {
+        if (typeof OverlayInfo !== 'undefined') {
+            OverlayInfo.show('error', CLIPBOARD_MESSAGES.error('DESTRAVE O CANAL ANTES DE COLAR!'));
+        }
+        return false;
     }
+
+    var clip = window.contextClipboard;
+    if (!clip || !clip.data) {
+        if (typeof OverlayInfo !== 'undefined') {
+            OverlayInfo.show('info', CLIPBOARD_MESSAGES.empty());
+        }
+        return false;
+    }
+
+    if (!canPasteToChannel(targetCh) || typeof clip.pasteHandler !== 'function') {
+        if (typeof OverlayInfo !== 'undefined') {
+            OverlayInfo.show('error', CLIPBOARD_MESSAGES.error('INCOMPATIVEL COM ESTE CANAL'));
+        }
+        return false;
+    }
+
+    clip.pasteHandler(targetCh);
+    return true;
+}
+
+window.pasteClipboard = function(ch) {
+    return pasteToChannel(ch);
+};
+
+window.CopyPaste = {
+    normalizeChannelId: normalizeChannelId,
+    supportsEQCopy: supportsEQCopy,
+    supportsFullChannelCopy: supportsFullChannelCopy,
+    getChannelDisplayName: getChannelDisplayName,
+    getChannelClipboardInfo: getChannelClipboardInfo,
+    canPasteToChannel: canPasteToChannel,
+    openChannelCopyOptions: openChannelCopyOptions,
+    copyEQOnly: window.executeCopyEQOnly,
+    copyFullChannel: window.executeCopyFullChannel,
+    pasteToChannel: pasteToChannel,
+    updateUIState: window.updateCopyPasteUIState
 };

@@ -30,6 +30,10 @@ confirm_modal:
   btn_warning: '#ffc107'
   btn_info: '#1976d2'
   btn_secondary: '#2b2b2b'
+  btn_accent: '#7e22ce'
+  btn_disabled_bg: '#232323'
+  btn_disabled_color: '#666666'
+  btn_disabled_opacity: '0.55'
   btn_height: 44px
   btn_radius: 8px
   btn_gap: 10px
@@ -248,6 +252,11 @@ channel_strip:
     card_radius: 0px
     card_on_bg: rgba(255, 69, 0, 0.08)
     header_height: 26px
+    header_action_color: '#9ca3af'
+    header_action_hover_color: '#ffffff'
+    header_action_hover_bg: rgba(255, 255, 255, 0.14)
+    header_lock_color: '#ef4444'
+    header_lock_hover_bg: rgba(239, 68, 68, 0.18)
     patch_height: 23px
     patch_min_width: 100px
     btn_on_height: 40px
