@@ -1,6 +1,7 @@
 mod api;
 mod boot;
 mod config;
+mod control_config;
 pub mod custom_scenes;
 pub mod dmx;
 mod env_config;
@@ -138,6 +139,18 @@ async fn async_main(
 
     let (layer, io) = SocketIo::new_layer();
 
+    // --- TUNING DE CONTROLE COM HOT-RELOAD (Fase 1) ---
+    // Lê os 9 parâmetros de tuning do AppConfig e passa a observar config.json:
+    // salvar o arquivo aplica ao vivo via broadcast `controlConfigUpdated`.
+    let control_tuning = Arc::new(RwLock::new(control_config::ControlTuningConfig::from(
+        &app_config,
+    )));
+    control_config::spawn_hot_reload_watcher(
+        control_tuning.clone(),
+        io.clone(),
+        config::get_project_root().join("config.json"),
+    );
+
     // --- CUSTOM SCENES (precisa ser antes do SyncManager) ---
     let data_dir = {
         let root = config::get_project_root();
@@ -189,6 +202,7 @@ async fn async_main(
         sync_manager_socket,
         custom_scene_manager.clone(),
         rta_manager,
+        control_tuning,
     );
 
     // --- LOCALIZAR PASTA PUBLIC ---

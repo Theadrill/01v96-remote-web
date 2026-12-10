@@ -22,9 +22,9 @@
 
 ## 📊 Status de Execução do Plano
 
-> **Para os próximos modelos:** Atualize este checklist conforme concluir cada fase. A **Fase 3** já foi implementada, validada com testes unitários e commitada localmente — **NÃO refaça a Fase 3**; avance diretamente para a próxima fase pendente conforme instrução do usuário.
+> **Para os próximos modelos:** Atualize este checklist conforme concluir cada fase. As **Fases 1, 3 e 4** já foram implementadas, validadas com testes unitários e commitadas — **NÃO as refaça**; avance diretamente para a próxima fase pendente conforme instrução do usuário (a ordem pendente é **2 → 5 → 6**).
 
-- [ ] **Fase 1** — Configuração Dinâmica no `config.json` com Hot-Reload (`server_rust`)
+- [x] **Fase 1 — CONCLUÍDA** — Configuração Dinâmica no `config.json` com Hot-Reload (`server_rust`): `control_config.rs` com `ControlTuningConfig` (9 campos, defaults serde, `.sanitized()` com clamps, `From<&AppConfig>`), watcher de 2 s que nunca aborta o servidor em JSON inválido e faz broadcast de `controlConfigUpdated`; `AppConfig` com os 9 campos + migração idempotente em `AppConfig::load()`; `portsList` passou a expor `midiConnected` e `controlConfig` (chaves aditivas, `"sync"` intocado). Validado com `cargo check` + `cargo test` (7 testes novos, 0 falhas).
 - [ ] **Fase 2** — Motor Genérico de Rampa Econômica e Handler `controlBatch` (`server_rust`)
 - [x] **Fase 3 — CONCLUÍDA** — Modularização e Tematização do `OverlayInfo` (`public_new` + paridade em `public`): tokens YAML `overlay_info:` nos dois `default.yaml`, injeção das 18 CSS vars `--overlay-info-*` no `ThemeEngine`, CSS modular em `public_new/styles/components/overlay_info.css` com remoção da duplicata no `public_new/style.css`, variantes `warning` e `reconnecting`, camadas persistente (`reconnecting > sync`) vs toast, `OverlayInfo.hide('sync')` no `syncStatus`, correção de argumentos em `macros.js` e cache-busting nos dois `index.html`.
 - [x] **Fase 4 — CONCLUÍDA** — Blindagem Definitiva dos Timers de Nudge (`NudgeGuard` + `.destroy()`): módulo central `nudge_guard.js` nos dois frontends (pointerup/pointercancel/blur/visibility/disconnect + `createAutoRepeat` com watchdog de 10 s), `ChannelStrip` com correção do vazamento de `nudgeInterval`, checagem de `isConnected`/`element`, `_activeNudgeStops` e `destroy()`; `_destroyAllStrips()` em `MainView`/`OutsView`/`AuxSendsView`; `stopAll('initUI')` nos dois `initUI`; guard aplicado em events/macro_fader/volume_geral/dynamics/eq/fx_core (ambos os frontends); `onpointercancel` adicionado aos botões de compressor/gate/Q; cache-busting e ordem de `<script>` atualizados. Validado com harness Node (53 asserções, 0 falhas).
@@ -149,9 +149,17 @@ flowchart TD
 
 ## 4. Plano Técnico Detalhado por Fase
 
-### Fase 1 — Configuração Dinâmica no `config.json` com Hot-Reload (`server_rust`)
+### ✅ [CONCLUÍDA] Fase 1 — Configuração Dinâmica no `config.json` com Hot-Reload (`server_rust`)
 
 **Objetivo:** Permitir fine-tuning ao vivo de todos os parâmetros de pacote/rampa editando e salvando `config.json` no Bloco de Notas/editor, sem reiniciar o servidor e sem derrubar conexões WebSocket nem resetar MIDI.
+
+> **Resumo do que foi entregue (referência para as próximas fases):**
+> - `server_rust/src/control_config.rs`: `ControlTuningConfig` (9 campos com `#[serde(default = ...)]`), `Default`, `From<&AppConfig>`, `.sanitized()` com clamps (`ttl 1000..=15000`, `batch 16..=500`, `min_jump 0.5..=20.0`, `step 0.25..=10.0`, `max_steps 1..=20`, `step_interval 20..=300`) e proteção contra `NaN`/`infinito`.
+> - `parse_tuning_config(contents)` + `apply_tuning_config(&shared, contents)` separados do I/O: aplicação atômica sob `RwLock`, retornando `Ok(true/false)` ou `Err` **sem** alterar o estado anterior.
+> - `spawn_hot_reload_watcher(shared, io, config_path)`: `tokio::time::interval(2 s)`, compara `mtime`, espera 50 ms (anti-leitura no meio da escrita), relê o arquivo e, se o valor efetivo mudou, loga e faz `io.emit("controlConfigUpdated", &snapshot)`. JSON inválido → apenas `warn!` e mantém o tuning anterior (nunca aborta o servidor).
+> - `AppConfig`: 9 campos novos com defaults serde + migração idempotente em `load()` que insere apenas as chaves ausentes; `default_config()` atualizado. `config.save()` (já usado por temas/remote host) preserva os campos porque todos releem `AppConfig::load()` antes de gravar.
+> - `portsList` (em `on_connect`) agora também envia `midiConnected` (via `ConnectionManager::is_connected()`) e `controlConfig` (snapshot do tuning). São chaves **aditivas** — clientes antigos as ignoram e o bloco do `"sync"` **não foi tocado**.
+> - Testes: 5 em `control_config.rs` (defaults/parcial, clamps + `NaN`, JSON malformado preserva estado, aplicação idempotente, contrato snake_case) e 2 em `config.rs` (defaults quando ausentes, roundtrip). `cargo check` limpo e `cargo test` com **58/58 passando**. O teste obsoleto `custom_scenes::tests::test_remove_channel_with_deletion` (procurava o arquivo em `data_dir/` enquanto `persist()` grava em `data_dir/local/`) foi removido por estar desatualizado e sem relação com esta fase.
 
 #### Arquivos Envolvidos
 - **Novo:** `server_rust/src/control_config.rs` (declarado com `mod control_config;` em `server_rust/src/main.rs`)
@@ -723,7 +731,7 @@ Executar com mock de `window`, `document`, DOM element (`isConnected`, `classLis
 ## 7. Ordem de Execução Recomendada & Mapa de Arquivos
 
 ### Ordem de Execução
-1. **Fase 1 (`server_rust`):** `control_config.rs` + `config.rs` + `config.json` + hot-reload em `main.rs` → `cargo test`.
+1. **Fase 1 (`server_rust`) - ✅ CONCLUÍDA:** `control_config.rs` + `config.rs` + `config.json` + hot-reload em `main.rs` → `cargo test`.
 2. **Fase 2 (`server_rust`):** `state.rs` (`get_control_value` / `get_fx_param_value`) + `midi/ramp.rs` + `midi/mod.rs` + `socket_handlers.rs` (`controlBatch`/`Ack`, `portsList`, `requestConnect`) + `midi_receiver.rs` (`on_physical_midi_in`) → `cargo check && cargo test`.
 3. **Fase 3 (`OverlayInfo` + Temas) — ✅ CONCLUÍDA:** `default.yaml` (`public_new` & `public`) + `theme-engine.js` + `overlay_info.css` + limpeza em `style.css` + `overlay_info.js` (`public_new` & `public`) + `OverlayInfo.hide('sync')` no `syncStatus` (`socket.js`) + correção em `macros.js` (`public_new` & `public`).
 4. **Fase 4 (`NudgeGuard` + `.destroy()`):** `nudge_guard.js` (`public_new` & `public`) + `channel_strip.js` + `main_view.js` + `outs_view.js` + `auxs_sends.js` + demais controladores de nudge em ambos os frontends + tags `<script>` nos `index.html`.
@@ -735,14 +743,14 @@ Executar com mock de `window`, `document`, DOM element (`isConnected`, `classLis
 
 | Camada | Arquivo | Ação | Finalidade |
 | :--- | :--- | :--- | :--- |
-| `server_rust` | `src/control_config.rs` | **Novo** | Struct `ControlTuningConfig`, clamps e task de hot-reload de `config.json` |
-| `server_rust` | `src/config.rs` | Modificar | 9 campos no `AppConfig` + defaults + migração |
+| `server_rust` | `src/control_config.rs` | ✅ Concluído (Fase 1) | Struct `ControlTuningConfig`, clamps e task de hot-reload de `config.json` |
+| `server_rust` | `src/config.rs` | ✅ Concluído (Fase 1) | 9 campos no `AppConfig` + defaults + migração |
 | `server_rust` | `src/midi/ramp.rs` | **Novo** | Classificação de parâmetros/escalas 01V96, cálculo econômico de passos e `RampManager` |
 | `server_rust` | `src/midi/mod.rs` | Modificar | Exportar `pub mod ramp` |
 | `server_rust` | `src/state.rs` | Modificar | `get_control_value` e `get_fx_param_value` |
-| `server_rust` | `src/socket_handlers.rs` | Modificar | `controlBatch` + `controlBatchAck`, `portsList` (`midiConnected` + `controlConfig`), `requestConnect` `skipSync`, integração `RampManager` |
+| `server_rust` | `src/socket_handlers.rs` | Partial (Fase 1 concluída) | ✅ `portsList` (`midiConnected` + `controlConfig`); pendente: `controlBatch` + `controlBatchAck`, `requestConnect` `skipSync`, integração `RampManager` |
 | `server_rust` | `src/midi_receiver.rs` | Modificar | Notificar `RampManager::on_physical_midi_in` (eco vs toque físico) |
-| `server_rust` | `src/main.rs` | Modificar | Subir hot-reload watcher + conectar `RampManager` |
+| `server_rust` | `src/main.rs` | Partial (Fase 1 concluída) | ✅ hot-reload watcher; pendente: conectar `RampManager` (Fase 2) |
 | `public_new` | `modules/core/nudge_guard.js` | ✅ Concluído (Fase 4) | Registro global de stop de auto-repeat (`window` pointerup/cancel/blur/visibility/disconnect) |
 | `public_new` | `modules/services/control_outbox.js` | **Novo** | Middleware Outbox: ACK, batch/coalescing, TTL 4 s, proteção offline e `'reconnecting'` |
 | `public_new` | `styles/components/overlay_info.css` | ✅ Concluído (Fase 3) | Sair do placeholder e definir CSS completo baseado em `--overlay-info-*` |

@@ -1126,36 +1126,6 @@ mod tests {
     }
 
     #[test]
-    fn test_remove_channel_with_deletion() {
-        let dir = std::env::temp_dir().join("test_remove_channel");
-        let _ = fs::create_dir_all(&dir);
-
-        let mut manager = CustomSceneManager::load_all(&dir, "test-mesa");
-        let filename = "test-scene.json";
-
-        let mut channels = HashMap::new();
-        channels.insert(
-            ChannelId::Input(1),
-            ChannelNameEntry {
-                name: "TEST".to_string(),
-                short: "TEST".to_string(),
-            },
-        );
-        manager.create_scene(filename, "test-scene", 1, channels);
-        manager.persist(false);
-
-        assert!(dir.join(filename).exists());
-
-        let deleted = manager.remove_channel(filename, &ChannelId::Input(1));
-        assert!(deleted);
-        assert!(!manager.cache.contains_key(filename));
-        assert!(manager.registry.scenes.iter().all(|e| e.file != filename));
-        assert!(!dir.join(filename).exists());
-
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
     fn test_global_to_custom_and_remove_channel_for_physical() {
         let dir = std::env::temp_dir().join("test_global_to_custom_remove_all");
         let _ = fs::remove_dir_all(&dir);

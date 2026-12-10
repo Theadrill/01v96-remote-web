@@ -4,6 +4,7 @@ use std::sync::Arc;
 use tokio::sync::RwLock;
 use tracing::info;
 
+use crate::control_config::ControlTuningConfig;
 use crate::custom_scenes::{ChannelId, CustomSceneManager};
 use crate::midi::MidiScheduler;
 use crate::network::{ConnectionManager, SyncManager};
@@ -79,6 +80,7 @@ pub fn register_handlers(
     sync_manager: Arc<SyncManager>,
     custom_scene_manager: Arc<RwLock<CustomSceneManager>>,
     rta_manager: Arc<tokio::sync::Mutex<crate::rta_manager::RtaManager>>,
+    control_tuning: Arc<RwLock<ControlTuningConfig>>,
 ) {
     let sync_manager_socket = sync_manager.clone();
     let scheduler_socket = scheduler.clone();
@@ -86,6 +88,7 @@ pub fn register_handlers(
     let conn_mgr_handler = conn_mgr.clone();
     let csm_socket = custom_scene_manager.clone();
     let rta_socket_main = rta_manager.clone();
+    let control_tuning_socket = control_tuning.clone();
     let io_for_ns = io.clone();
 
     io.ns("/", move |socket: SocketRef| async move {
@@ -98,6 +101,7 @@ pub fn register_handlers(
         let csm_connect = csm_socket.clone();
         let rta_handler = rta_socket_main.clone();
         let sync_manager_connect = sync_manager_socket.clone();
+        let control_tuning_connect = control_tuning_socket.clone();
         tokio::spawn(async move {
             let config_arc = crate::config::AppConfig::load();
             let is_syncing = conn_mgr_connect.is_syncing();
@@ -162,6 +166,10 @@ pub fn register_handlers(
                 .map(|(id, name)| serde_json::json!({ "id": id, "name": name }))
                 .collect();
             let ts_url = { state_arc_connect.read().await.tailscale_url.clone() };
+            // Fase 1: snapshot do tuning de controle (hot-reload) + estado real do MIDI.
+            // Chaves aditivas: clientes antigos simplesmente as ignoram.
+            let control_config_snapshot = control_tuning_connect.read().await.clone();
+            let midi_connected = conn_mgr_connect.is_connected();
             socket_initial
                 .emit(
                     "portsList",
@@ -174,7 +182,9 @@ pub fn register_handlers(
                         "tecnicoPasswordPresent": crate::env_config::load_password().is_some(),
                         "serverName": crate::env_config::load_server_name(),
                         "envStatus": crate::env_config::detect_env_status().as_str(),
-                        "tailscaleUrl": ts_url
+                        "tailscaleUrl": ts_url,
+                        "midiConnected": midi_connected,
+                        "controlConfig": control_config_snapshot
                     }),
                 )
                 .ok();

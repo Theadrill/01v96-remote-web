@@ -99,6 +99,34 @@ pub struct AppConfig {
     #[serde(default)]
     pub ninja_sync_themes: bool,
 
+    // Tuning de controle (pacotes/rampa) — Fase 1, hot-reload em control_config.rs
+    #[serde(default = "crate::control_config::default_control_outbox_ttl_ms")]
+    pub control_outbox_ttl_ms: u64,
+
+    #[serde(default = "crate::control_config::default_control_batch_interval_ms")]
+    pub control_batch_interval_ms: u64,
+
+    #[serde(default = "crate::control_config::default_midi_ramp_enabled")]
+    pub midi_ramp_enabled: bool,
+
+    #[serde(default = "crate::control_config::default_midi_ramp_always")]
+    pub midi_ramp_always: bool,
+
+    #[serde(default = "crate::control_config::default_midi_ramp_on_decrease")]
+    pub midi_ramp_on_decrease: bool,
+
+    #[serde(default = "crate::control_config::default_midi_ramp_min_jump_db")]
+    pub midi_ramp_min_jump_db: f64,
+
+    #[serde(default = "crate::control_config::default_midi_ramp_step_db")]
+    pub midi_ramp_step_db: f64,
+
+    #[serde(default = "crate::control_config::default_midi_ramp_max_steps")]
+    pub midi_ramp_max_steps: usize,
+
+    #[serde(default = "crate::control_config::default_midi_ramp_step_interval_ms")]
+    pub midi_ramp_step_interval_ms: u64,
+
     // Dados carregados dos outros JSONs
     #[serde(skip)]
     pub steps: serde_json::Value,
@@ -337,6 +365,47 @@ impl AppConfig {
         }
 
 
+        // Migração (Fase 1): adicionar os parâmetros de tuning de controle se ausentes
+        if let Ok(contents) = fs::read_to_string(&config_path)
+            && let Ok(mut json) = serde_json::from_str::<serde_json::Value>(&contents)
+        {
+            let inserted = {
+                let defaults = serde_json::to_value(
+                    crate::control_config::ControlTuningConfig::default(),
+                )
+                .ok();
+                match (json.as_object_mut(), defaults) {
+                    (Some(obj), Some(serde_json::Value::Object(defaults_map))) => {
+                        let mut count = 0usize;
+                        for (key, value) in defaults_map {
+                            if !obj.contains_key(&key) {
+                                obj.insert(key, value);
+                                count += 1;
+                            }
+                        }
+                        count
+                    }
+                    _ => 0,
+                }
+            };
+
+            if inserted > 0 {
+                if let Ok(pretty) = serde_json::to_string_pretty(&json) {
+                    if let Err(e) = fs::write(&config_path, pretty) {
+                        error!(
+                            "[CONFIG] Falha ao adicionar parâmetros de tuning de controle ao config.json: {}",
+                            e
+                        );
+                    } else {
+                        info!(
+                            "[CONFIG] {} parâmetros de tuning de controle adicionados ao config.json",
+                            inserted
+                        );
+                    }
+                }
+            }
+        }
+
         let mut config = match fs::read_to_string(&config_path) {
             Ok(contents) => match serde_json::from_str::<AppConfig>(&contents) {
                 Ok(c) => c,
@@ -438,6 +507,17 @@ impl AppConfig {
             time_between_fxs_requests: default_time_between_fxs_requests(),
             active_theme: default_active_theme(),
             ninja_sync_themes: false,
+            control_outbox_ttl_ms: crate::control_config::default_control_outbox_ttl_ms(),
+            control_batch_interval_ms:
+                crate::control_config::default_control_batch_interval_ms(),
+            midi_ramp_enabled: crate::control_config::default_midi_ramp_enabled(),
+            midi_ramp_always: crate::control_config::default_midi_ramp_always(),
+            midi_ramp_on_decrease: crate::control_config::default_midi_ramp_on_decrease(),
+            midi_ramp_min_jump_db: crate::control_config::default_midi_ramp_min_jump_db(),
+            midi_ramp_step_db: crate::control_config::default_midi_ramp_step_db(),
+            midi_ramp_max_steps: crate::control_config::default_midi_ramp_max_steps(),
+            midi_ramp_step_interval_ms:
+                crate::control_config::default_midi_ramp_step_interval_ms(),
             steps: serde_json::Value::Null,
         }
 
@@ -514,5 +594,49 @@ mod tests {
         assert_eq!(parsed.meter_poll_interval_ms, 6000);
         assert_eq!(parsed.dynamics_meter_poll_interval_ms, 6000);
         assert_eq!(parsed.fx_meter_poll_interval_ms, 6000);
+    }
+
+    #[test]
+    fn test_control_tuning_defaults_when_missing() {
+        let mut base = serde_json::to_value(AppConfig::default_config()).unwrap();
+        let obj = base.as_object_mut().unwrap();
+        for key in [
+            "control_outbox_ttl_ms",
+            "control_batch_interval_ms",
+            "midi_ramp_enabled",
+            "midi_ramp_always",
+            "midi_ramp_on_decrease",
+            "midi_ramp_min_jump_db",
+            "midi_ramp_step_db",
+            "midi_ramp_max_steps",
+            "midi_ramp_step_interval_ms",
+        ] {
+            obj.remove(key);
+        }
+
+        let parsed: AppConfig = serde_json::from_value(base).unwrap();
+        assert_eq!(
+            crate::control_config::ControlTuningConfig::from(&parsed),
+            crate::control_config::ControlTuningConfig::default()
+        );
+    }
+
+    #[test]
+    fn test_control_tuning_roundtrip_preserves_values() {
+        let mut cfg = AppConfig::default_config();
+        cfg.control_outbox_ttl_ms = 6000;
+        cfg.control_batch_interval_ms = 100;
+        cfg.midi_ramp_on_decrease = true;
+        cfg.midi_ramp_max_steps = 7;
+
+        let serialized = serde_json::to_value(&cfg).unwrap();
+        assert_eq!(serialized["control_outbox_ttl_ms"], 6000);
+        assert_eq!(serialized["control_batch_interval_ms"], 100);
+
+        let reparsed: AppConfig = serde_json::from_value(serialized).unwrap();
+        assert_eq!(
+            crate::control_config::ControlTuningConfig::from(&reparsed),
+            crate::control_config::ControlTuningConfig::from(&cfg)
+        );
     }
 }
