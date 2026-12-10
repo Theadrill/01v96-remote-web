@@ -22,6 +22,28 @@ var AuxSendsView = (function () {
     var _vgStrip = null;
 
     /**
+     * Destrói todas as instâncias de ChannelStrip desta view (deduplicando referências)
+     * para encerrar timers/nudges antes de reconstruir o DOM.
+     */
+    function _destroyAllStrips() {
+        var keys = Object.keys(_strips);
+        var seen = [];
+        for (var i = 0; i < keys.length; i++) {
+            var strip = _strips[keys[i]];
+            if (!strip || seen.indexOf(strip) !== -1) continue;
+            seen.push(strip);
+            if (typeof strip.destroy === 'function') {
+                try {
+                    strip.destroy();
+                } catch (err) {
+                    console.error('[AuxSendsView] Falha ao destruir ChannelStrip:', err);
+                }
+            }
+        }
+        _strips = {};
+    }
+
+    /**
      * Destrói a instância ativa de Volume Geral (macro_aux) e remove seu slot do DOM
      */
     function destroyVolumeGeral() {
@@ -273,7 +295,7 @@ var AuxSendsView = (function () {
         if (!body) return;
 
         _activeChannel = ch;
-        _strips = {};
+        _destroyAllStrips();
         destroyVolumeGeral();
 
         // 01V96: Buses (44-51) e Master (52) não possuem envios auxiliares

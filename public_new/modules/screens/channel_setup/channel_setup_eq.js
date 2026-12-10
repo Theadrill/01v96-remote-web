@@ -230,9 +230,9 @@ function renderEQ(ch) {
 
                         <!-- Balão de ajuste de Q (Aparece ao lado da banda selecionada) -->
                         <div id="eqBubble" onpointerdown="resetBubbleTimer()">
-                            <button class="nav-btn eq-bubble-q-btn" onpointerdown="startQNudge(-1)" onpointerup="stopQNudge()" onpointerleave="stopQNudge()">-</button>
+                            <button class="nav-btn eq-bubble-q-btn" onpointerdown="startQNudge(-1)" onpointerup="stopQNudge()" onpointerleave="stopQNudge()" onpointercancel="stopQNudge()">-</button>
                             <span class="eq-bubble-q-label">Q</span>
-                            <button class="nav-btn eq-bubble-q-btn eq-bubble-q-btn-plus" onpointerdown="startQNudge(1)" onpointerup="stopQNudge()" onpointerleave="stopQNudge()">+</button>
+                            <button class="nav-btn eq-bubble-q-btn eq-bubble-q-btn-plus" onpointerdown="startQNudge(1)" onpointerup="stopQNudge()" onpointerleave="stopQNudge()" onpointercancel="stopQNudge()">+</button>
                         </div>
                     </div>
 
@@ -1152,16 +1152,34 @@ function updatePhaseUI(ch, val) {
 }
 
 // Lógica de Nudge para o fator Q
+// Sessões de nudge do EQ: watchdog de 10 s + interrupção global (pointerup/blur/
+// visibility/disconnect/initUI) via NudgeGuard, sem duplicar timer em cada função.
+let _eqNudgeSessions = {};
+function _armEqNudge(key, stopFn) {
+    if (typeof window !== 'undefined' && window.NudgeGuard && typeof window.NudgeGuard.createAutoRepeat === 'function') {
+        _eqNudgeSessions[key] = window.NudgeGuard.createAutoRepeat({ stop: stopFn, maxMs: 10000 });
+        _eqNudgeSessions[key].arm();
+    }
+}
+function _disarmEqNudge(key) {
+    const session = _eqNudgeSessions[key];
+    if (!session) return;
+    session.disarm();
+    delete _eqNudgeSessions[key];
+}
+
 let qNudgeInterval = null;
 window.startQNudge = function(dir) {
     stopQNudge();
     nudgeQ(dir);
     qNudgeInterval = setInterval(() => nudgeQ(dir), 100);
+    _armEqNudge('q', window.stopQNudge);
 };
 
 window.stopQNudge = function() {
     if (qNudgeInterval) clearInterval(qNudgeInterval);
     qNudgeInterval = null;
+    _disarmEqNudge('q');
 };
 
 function nudgeQ(dir) {
@@ -1205,10 +1223,12 @@ window.startFreqNudge = function(dir) {
     nudgeFreq(dir);
     // Reduzido o intervalo (de 100 para 250ms) para ficar menos agressivo
     freqNudgeInterval = setInterval(() => nudgeFreq(dir), 250);
+    _armEqNudge('freq', window.stopFreqNudge);
 };
 window.stopFreqNudge = function() {
     if (freqNudgeInterval) clearInterval(freqNudgeInterval);
     freqNudgeInterval = null;
+    _disarmEqNudge('freq');
 };
 function nudgeFreq(dir) {
     if (selectedBandIdx === -1) return;
@@ -1248,10 +1268,12 @@ window.startGainNudge = function(dir) {
     stopGainNudge();
     nudgeGain(dir);
     gainNudgeInterval = setInterval(() => nudgeGain(dir), 100);
+    _armEqNudge('gain', window.stopGainNudge);
 };
 window.stopGainNudge = function() {
     if (gainNudgeInterval) clearInterval(gainNudgeInterval);
     gainNudgeInterval = null;
+    _disarmEqNudge('gain');
 };
 function nudgeGain(dir) {
     if (selectedBandIdx === -1) return;
@@ -1366,10 +1388,12 @@ window.startATTNudge = function(dir) {
     stopATTNudge();
     nudgeATT(dir);
     attNudgeInterval = setInterval(() => nudgeATT(dir), 100);
+    _armEqNudge('att', window.stopATTNudge);
 };
 window.stopATTNudge = function() {
     if (attNudgeInterval) clearInterval(attNudgeInterval);
     attNudgeInterval = null;
+    _disarmEqNudge('att');
 };
 function nudgeATT(dir) {
     const ch = activeConfigChannel;

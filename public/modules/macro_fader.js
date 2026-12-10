@@ -30,6 +30,7 @@ function createMacroFaderInstance(config) {
     let nudgeInterval = null;
     let nudgeTimeout = null;
     let nudgeMaxDurationTimer = null;
+    let nudgeGuardUnreg = null;
     let deltaSteps = 0;
     let dbResetTimer = null;
 
@@ -112,6 +113,11 @@ function createMacroFaderInstance(config) {
         nudgeMaxDurationTimer = setTimeout(() => {
             stopNudge();
         }, 10000);
+
+        // Interrupção global (pointerup/cancel/blur/visibility/disconnect/initUI)
+        if (typeof window !== 'undefined' && window.NudgeGuard) {
+            nudgeGuardUnreg = window.NudgeGuard.register(stopNudge);
+        }
     }
 
     function stopNudge() {
@@ -121,6 +127,10 @@ function createMacroFaderInstance(config) {
         nudgeTimeout = null;
         nudgeInterval = null;
         nudgeMaxDurationTimer = null;
+        if (nudgeGuardUnreg) {
+            nudgeGuardUnreg();
+            nudgeGuardUnreg = null;
+        }
     }
 
     function getHtml() {

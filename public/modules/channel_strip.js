@@ -819,6 +819,11 @@ function isValidChannelForLayer(i) {
 }
 
 function initUI() {
+    // Qualquer auto-repeat (+/-) ativo pertence a um DOM prestes a ser reconstruído:
+    // interrompe antes de destruir para nenhum timer continuar emitindo MIDI.
+    if (typeof window !== 'undefined' && window.NudgeGuard) {
+        window.NudgeGuard.stopAll('initUI');
+    }
     if (typeof resetFaderCache === 'function') resetFaderCache();
     let html = '';
 

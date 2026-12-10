@@ -20,6 +20,31 @@ var MainView = (function () {
     var _active = false;
 
     /**
+     * Destrói todas as instâncias de ChannelStrip renderizadas por esta view.
+     * Deduplica referências (um mesmo strip pode aparecer sob múltiplas chaves,
+     * ex.: 'master' e 52) e garante que timers/nudges/listeners sejam encerrados
+     * ANTES de qualquer innerHTML = ''.
+     * @private
+     */
+    function _destroyAllStrips() {
+        var keys = Object.keys(_strips);
+        var seen = [];
+        for (var i = 0; i < keys.length; i++) {
+            var strip = _strips[keys[i]];
+            if (!strip || seen.indexOf(strip) !== -1) continue;
+            seen.push(strip);
+            if (typeof strip.destroy === 'function') {
+                try {
+                    strip.destroy();
+                } catch (err) {
+                    console.error('[MainView] Falha ao destruir ChannelStrip:', err);
+                }
+            }
+        }
+        _strips = {};
+    }
+
+    /**
      * Renderiza a Tela Principal do Mixer no DOM
      * @returns {boolean} Sucesso da renderização
      */
@@ -28,8 +53,8 @@ var MainView = (function () {
         var masterContainer = document.getElementById('master-container');
         if (!fadersContainer) return false;
 
-        // Limpa instâncias anteriores
-        _strips = {};
+        // Limpa instâncias anteriores (destroy encerra nudges/timers antes do innerHTML)
+        _destroyAllStrips();
         fadersContainer.innerHTML = '';
         if (masterContainer) masterContainer.innerHTML = '';
 
@@ -425,6 +450,8 @@ var MainView = (function () {
         if (fadersContainer) {
             fadersContainer.classList.remove('main-view-active');
         }
+        // Encerra strips e timers ao sair da tela
+        _destroyAllStrips();
     }
 
     return {

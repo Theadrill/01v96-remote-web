@@ -33,6 +33,7 @@ window.stopVolumeGeralNudge = () => volumeGeral.stopNudge();
 let auxVG_nudgeInterval = null;
 let auxVG_nudgeTimeout = null;
 let auxVG_nudgeMaxDurationTimer = null;
+let auxVG_nudgeGuardUnreg = null;
 let auxVG_deltaSteps = 0;
 let auxVG_dbResetTimer = null;
 
@@ -106,6 +107,11 @@ function startAuxVolumeGeralNudge(dir) {
     auxVG_nudgeMaxDurationTimer = setTimeout(() => {
         stopAuxVolumeGeralNudge();
     }, 10000);
+
+    // Interrupção global (pointerup/cancel/blur/visibility/disconnect/initUI)
+    if (typeof window !== 'undefined' && window.NudgeGuard) {
+        auxVG_nudgeGuardUnreg = window.NudgeGuard.register(stopAuxVolumeGeralNudge);
+    }
 }
 
 function stopAuxVolumeGeralNudge() {
@@ -115,6 +121,10 @@ function stopAuxVolumeGeralNudge() {
     auxVG_nudgeTimeout = null;
     auxVG_nudgeInterval = null;
     auxVG_nudgeMaxDurationTimer = null;
+    if (auxVG_nudgeGuardUnreg) {
+        auxVG_nudgeGuardUnreg();
+        auxVG_nudgeGuardUnreg = null;
+    }
 }
 
 function zeroAuxVolGeral() {
@@ -191,6 +201,7 @@ window.zeroAuxVolGeral = zeroAuxVolGeral;
 let mixVG_nudgeInterval = null;
 let mixVG_nudgeTimeout = null;
 let mixVG_nudgeMaxDurationTimer = null;
+let mixVG_nudgeGuardUnreg = null;
 let mixVG_deltaSteps = 0;
 let mixVG_dbResetTimer = null;
 
@@ -264,6 +275,11 @@ function startMixVolumeGeralNudge(dir) {
     mixVG_nudgeMaxDurationTimer = setTimeout(() => {
         stopMixVolumeGeralNudge();
     }, 10000);
+
+    // Interrupção global (pointerup/cancel/blur/visibility/disconnect/initUI)
+    if (typeof window !== 'undefined' && window.NudgeGuard) {
+        mixVG_nudgeGuardUnreg = window.NudgeGuard.register(stopMixVolumeGeralNudge);
+    }
 }
 
 function stopMixVolumeGeralNudge() {
@@ -273,6 +289,10 @@ function stopMixVolumeGeralNudge() {
     mixVG_nudgeTimeout = null;
     mixVG_nudgeInterval = null;
     mixVG_nudgeMaxDurationTimer = null;
+    if (mixVG_nudgeGuardUnreg) {
+        mixVG_nudgeGuardUnreg();
+        mixVG_nudgeGuardUnreg = null;
+    }
 }
 
 function zeroMixVolGeral() {

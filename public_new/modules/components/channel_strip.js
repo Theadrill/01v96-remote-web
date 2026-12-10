@@ -61,6 +61,8 @@ class ChannelStrip {
         this.nudgeTimer = null;
         this.nudgeInterval = null;
         this._lastNudgeRaw = null;
+        this._lastNudgeResetTimer = null;
+        this._activeNudgeStops = new Set();
         this.peakHoldTimerL = null;
         this.peakHoldTimerR = null;
         this.isDragging = false;
@@ -1123,6 +1125,9 @@ class ChannelStrip {
 
         const stepNudge = (stepVal) => {
             if (this.config.isDisabled || this.config.isLocked) return;
+            // Blindagem: se o botão/strip saiu do DOM (sync, render, troca de tela),
+            // nunca emitir novos comandos para a mesa.
+            if (!this.element || !btnEl || btnEl.isConnected === false) return;
             if (isMacro) {
                 // Em macros, dispara o callback e acumula delta dB apenas se algum envio ativo mudou (res !== false)
                 const res = this._emitEvent('nudge', { direction, step: stepVal });
@@ -1152,6 +1157,35 @@ class ChannelStrip {
         };
 
         let lastTriggerTime = 0;
+        let nudgeSession = null;
+
+        const stopAutoRepeat = (reason) => {
+            // reason pode ser um PointerEvent (handlers locais) ou uma string de motivo
+            // enviada pelo NudgeGuard ('window:pointerup', 'watchdog', 'initUI', ...)
+            if (reason && reason.cancelable) reason.preventDefault();
+
+            if (this.nudgeTimer) {
+                clearTimeout(this.nudgeTimer);
+                this.nudgeTimer = null;
+            }
+            if (this.nudgeInterval) {
+                clearTimeout(this.nudgeInterval);
+                this.nudgeInterval = null;
+            }
+            if (nudgeSession) nudgeSession.disarm();
+            if (this._activeNudgeStops) this._activeNudgeStops.delete(stopAutoRepeat);
+
+            if (this._lastNudgeResetTimer) clearTimeout(this._lastNudgeResetTimer);
+            this._lastNudgeResetTimer = setTimeout(() => {
+                this._lastNudgeRaw = null;
+                this._lastNudgeResetTimer = null;
+            }, 200);
+        };
+
+        // Registro no guard global + watchdog de 10 s (teto contínuo de hold).
+        if (typeof window !== 'undefined' && window.NudgeGuard && typeof window.NudgeGuard.createAutoRepeat === 'function') {
+            nudgeSession = window.NudgeGuard.createAutoRepeat({ stop: stopAutoRepeat, maxMs: 10000 });
+        }
 
         const startAutoRepeat = (e) => {
             if (e) {
@@ -1159,10 +1193,18 @@ class ChannelStrip {
                 e.stopPropagation();
             }
             if (this.config.isDisabled || this.config.isLocked) return;
+            if (!btnEl || btnEl.isConnected === false) return;
+
+            // Cancela qualquer loop anterior deste mesmo botão/strip antes de iniciar
+            // outro (corrige vazamento de this.nudgeInterval entre dois pointerdown).
+            stopAutoRepeat();
 
             const now = Date.now();
             if (now - lastTriggerTime < 80) return; // Anti-bounce / anti-duplo-toque
             lastTriggerTime = now;
+
+            if (this._activeNudgeStops) this._activeNudgeStops.add(stopAutoRepeat);
+            if (nudgeSession) nudgeSession.arm();
 
             // Toque inicial com singleStep (0.05 dB nos inputs)
             stepNudge(singleStep);
@@ -1171,25 +1213,21 @@ class ChannelStrip {
             const minDelay = 30;
 
             const repeat = () => {
+                // Blindagem: para imediatamente se o strip/botão saiu do DOM ou foi travado
+                if (!this.element || !btnEl || btnEl.isConnected === false || this.config.isDisabled || this.config.isLocked) {
+                    stopAutoRepeat('detached');
+                    return;
+                }
                 // Hold contínuo com holdStep (0.10 dB nos inputs)
                 stepNudge(holdStep);
                 delay = Math.max(minDelay, delay * 0.82);
                 this.nudgeInterval = setTimeout(repeat, delay);
             };
 
-            if (this.nudgeTimer) clearTimeout(this.nudgeTimer);
             this.nudgeTimer = setTimeout(() => {
+                this.nudgeTimer = null;
                 repeat();
             }, 260);
-        };
-
-        const stopAutoRepeat = (e) => {
-            if (e && e.cancelable) e.preventDefault();
-            if (this.nudgeTimer) clearTimeout(this.nudgeTimer);
-            if (this.nudgeInterval) clearTimeout(this.nudgeInterval);
-            this.nudgeTimer = null;
-            this.nudgeInterval = null;
-            setTimeout(() => { this._lastNudgeRaw = null; }, 200);
         };
 
         btnEl.addEventListener('pointerdown', startAutoRepeat);
@@ -1780,6 +1818,20 @@ class ChannelStrip {
      * Safe to call multiple times.
      */
     destroy() {
+        // Interrompe qualquer auto-repeat (+/-) ainda armado neste strip.
+        // Cada stop limpa seus timers, desarma a sessão do NudgeGuard e se desregistra.
+        if (this._activeNudgeStops && this._activeNudgeStops.size > 0) {
+            const stops = Array.from(this._activeNudgeStops);
+            this._activeNudgeStops.clear();
+            for (const stopFn of stops) {
+                try {
+                    stopFn('destroy');
+                } catch (err) {
+                    console.error('[ChannelStrip] Falha ao interromper nudge no destroy:', err);
+                }
+            }
+        }
+
         // Clear all timers
         if (this.peakHoldTimerL) {
             clearTimeout(this.peakHoldTimerL);
@@ -1800,6 +1852,10 @@ class ChannelStrip {
         if (this.nudgeInterval) {
             clearTimeout(this.nudgeInterval);
             this.nudgeInterval = null;
+        }
+        if (this._lastNudgeResetTimer) {
+            clearTimeout(this._lastNudgeResetTimer);
+            this._lastNudgeResetTimer = null;
         }
 
         // Reset interaction state
@@ -3056,6 +3112,11 @@ function isValidChannelForLayer(i) {
 }
 
 function initUI() {
+    // Qualquer auto-repeat (+/-) ativo pertence a um DOM prestes a ser reconstruído:
+    // interrompe antes de destruir para nenhum timer continuar emitindo MIDI.
+    if (typeof window !== 'undefined' && window.NudgeGuard) {
+        window.NudgeGuard.stopAll('initUI');
+    }
     if (typeof resetFaderCache === 'function') resetFaderCache();
     let html = '';
 

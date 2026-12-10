@@ -226,6 +226,7 @@ function toggleState(type, ch) {
 let nudgeTimeout = null;
 let nudgeInterval = null;
 let nudgeMaxDuration = null;
+let nudgeGuardUnreg = null;
 
 function startNudge(ch, dir) {
     stopNudge();
@@ -240,6 +241,11 @@ function startNudge(ch, dir) {
     nudgeMaxDuration = setTimeout(() => {
         stopNudge();
     }, 10000);
+
+    // Interrupção global (pointerup/cancel/blur/visibility/disconnect/initUI)
+    if (typeof window !== 'undefined' && window.NudgeGuard) {
+        nudgeGuardUnreg = window.NudgeGuard.register(stopNudge);
+    }
 }
 
 function stopNudge() {
@@ -249,6 +255,10 @@ function stopNudge() {
     nudgeTimeout = null;
     nudgeInterval = null;
     nudgeMaxDuration = null;
+    if (nudgeGuardUnreg) {
+        nudgeGuardUnreg();
+        nudgeGuardUnreg = null;
+    }
 }
 
 function nudgeFader(ch, dir) {

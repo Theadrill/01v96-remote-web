@@ -21,6 +21,7 @@
     let currentLayoutMode = detectDefaultLayoutMode();
     let stepperInterval = null;
     let stepperTimeout = null;
+    let stepperSession = null;
 
     // ── Detecção Automática de Dispositivo ────────────────────────────
     function detectDefaultLayoutMode() {
@@ -740,7 +741,7 @@
     function startStepperHold(btn, dir, e) {
         if (e) e.preventDefault();
         const card = btn.closest('[data-sysex]');
-        if (!card) return;
+        if (!card || card.isConnected === false) return;
 
         const info = getParamInfoFromElement(card);
         if (!info) return;
@@ -753,13 +754,27 @@
 
         stepperTimeout = setTimeout(() => {
             stepperInterval = setInterval(() => {
+                // Blindagem: modal/card reconstruído (renderModal, reconexão) para o hold
+                if (!card.isConnected) {
+                    stopStepperHold();
+                    return;
+                }
                 const currentInfo = getParamInfoFromElement(card);
-                if (!currentInfo) return;
+                if (!currentInfo) {
+                    stopStepperHold();
+                    return;
+                }
                 let nextVal = currentInfo.currentRaw + dir;
                 nextVal = Math.max(currentInfo.config.min, Math.min(currentInfo.config.max, nextVal));
                 sendParamChange(currentInfo.sysEx, nextVal);
             }, 70);
         }, 300);
+
+        // Interrupção global + watchdog de 10 s (NudgeGuard)
+        if (typeof window !== 'undefined' && window.NudgeGuard && typeof window.NudgeGuard.createAutoRepeat === 'function') {
+            stepperSession = window.NudgeGuard.createAutoRepeat({ stop: stopStepperHold, maxMs: 10000 });
+            stepperSession.arm();
+        }
     }
 
     function stopStepperHold() {
@@ -767,6 +782,10 @@
         if (stepperInterval) clearInterval(stepperInterval);
         stepperTimeout = null;
         stepperInterval = null;
+        if (stepperSession) {
+            stepperSession.disarm();
+            stepperSession = null;
+        }
     }
 
     // ── Listeners de Socket.IO ─────────────────────────────────────────
@@ -779,6 +798,9 @@
             lastSameTypeRecallSyncTime = Date.now();
 
             if (isModalOpen()) {
+                // Um hold ativo aponta para um card que o renderModal vai destruir:
+                // interrompe antes para nenhum stepper continuar emitindo sozinho.
+                stopStepperHold();
                 if (syncedSlots[currentSlotIdx]) {
                     renderModal();
                 } else {

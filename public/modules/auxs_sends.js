@@ -234,6 +234,7 @@ function auxWheelInput(e, ch, auxIdx) {
 
 let auxNudgeTimeout = null;
 let auxNudgeInterval = null;
+let auxNudgeSession = null;
 
 function startAuxNudge(ch, auxIdx, dir) {
     stopAuxNudge();
@@ -244,6 +245,12 @@ function startAuxNudge(ch, auxIdx, dir) {
             nudgeAuxLevel(ch, auxIdx, dir * 3);
         }, 80);
     }, 500);
+
+    // Interrupção global + watchdog de 10 s (NudgeGuard)
+    if (typeof window !== 'undefined' && window.NudgeGuard && typeof window.NudgeGuard.createAutoRepeat === 'function') {
+        auxNudgeSession = window.NudgeGuard.createAutoRepeat({ stop: stopAuxNudge, maxMs: 10000 });
+        auxNudgeSession.arm();
+    }
 }
 
 function stopAuxNudge() {
@@ -251,6 +258,10 @@ function stopAuxNudge() {
     if (auxNudgeInterval) clearInterval(auxNudgeInterval);
     auxNudgeTimeout = null;
     auxNudgeInterval = null;
+    if (auxNudgeSession) {
+        auxNudgeSession.disarm();
+        auxNudgeSession = null;
+    }
 }
 
 function nudgeAuxLevel(ch, auxIdx, dir) {

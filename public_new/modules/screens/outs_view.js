@@ -19,6 +19,30 @@ var OutsView = (function () {
     var _strips = {};
     var _active = false;
 
+    /**
+     * Destrói todas as instâncias de ChannelStrip renderizadas por esta view.
+     * Deduplica referências (um strip é registrado em duas chaves, ex.: 'm0' e 36)
+     * e encerra timers/nudges/listeners antes do próximo innerHTML = ''.
+     * @private
+     */
+    function _destroyAllStrips() {
+        var keys = Object.keys(_strips);
+        var seen = [];
+        for (var i = 0; i < keys.length; i++) {
+            var strip = _strips[keys[i]];
+            if (!strip || seen.indexOf(strip) !== -1) continue;
+            seen.push(strip);
+            if (typeof strip.destroy === 'function') {
+                try {
+                    strip.destroy();
+                } catch (err) {
+                    console.error('[OutsView] Falha ao destruir ChannelStrip:', err);
+                }
+            }
+        }
+        _strips = {};
+    }
+
 
     /**
      * Renderiza a visão completa de Barramentos de Saída
@@ -28,7 +52,7 @@ var OutsView = (function () {
         var masterContainer = document.getElementById('master-container');
         if (!fadersContainer) return false;
 
-        _strips = {};
+        _destroyAllStrips();
         _active = true;
         fadersContainer.innerHTML = '';
         if (masterContainer) masterContainer.innerHTML = '';
@@ -508,7 +532,7 @@ var OutsView = (function () {
 
     function deactivate() {
         _active = false;
-        _strips = {};
+        _destroyAllStrips();
     }
 
     function isActive() {

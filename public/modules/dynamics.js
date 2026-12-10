@@ -1,10 +1,15 @@
 let dynNudgeInterval = null;
 let dynNudgeTimeout = null;
+let dynNudgeSession = null;
 
 window.startDynNudge = function(sliderId, dir, ch, type) {
     const doNudge = (step = dir) => {
         const sl = document.getElementById(sliderId);
-        if (!sl) return;
+        // Blindagem: painel reconstruído (troca de aba/render) -> slider inexistente
+        if (!sl || sl.isConnected === false) {
+            window.stopDynNudge();
+            return;
+        }
         
         let val = parseInt(sl.value);
         val += step;
@@ -30,6 +35,12 @@ window.startDynNudge = function(sliderId, dir, ch, type) {
             doNudge();
         }, 100);
     }, 500);
+
+    // Interrupção global + watchdog de 10 s (NudgeGuard)
+    if (typeof window !== 'undefined' && window.NudgeGuard && typeof window.NudgeGuard.createAutoRepeat === 'function') {
+        dynNudgeSession = window.NudgeGuard.createAutoRepeat({ stop: window.stopDynNudge, maxMs: 10000 });
+        dynNudgeSession.arm();
+    }
 };
 
 window.stopDynNudge = function() {
@@ -40,6 +51,10 @@ window.stopDynNudge = function() {
     if (dynNudgeInterval) {
         clearInterval(dynNudgeInterval);
         dynNudgeInterval = null;
+    }
+    if (dynNudgeSession) {
+        dynNudgeSession.disarm();
+        dynNudgeSession = null;
     }
 };
 
