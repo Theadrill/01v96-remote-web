@@ -20,6 +20,20 @@
 
 ---
 
+## 📊 Status de Execução do Plano
+
+> **Para os próximos modelos:** Atualize este checklist conforme concluir cada fase. A **Fase 3** já foi implementada, validada com testes unitários e commitada localmente — **NÃO refaça a Fase 3**; avance diretamente para a próxima fase pendente conforme instrução do usuário.
+
+- [ ] **Fase 1** — Configuração Dinâmica no `config.json` com Hot-Reload (`server_rust`)
+- [ ] **Fase 2** — Motor Genérico de Rampa Econômica e Handler `controlBatch` (`server_rust`)
+- [x] **Fase 3 — CONCLUÍDA** — Modularização e Tematização do `OverlayInfo` (`public_new` + paridade em `public`): tokens YAML `overlay_info:` nos dois `default.yaml`, injeção das 18 CSS vars `--overlay-info-*` no `ThemeEngine`, CSS modular em `public_new/styles/components/overlay_info.css` com remoção da duplicata no `public_new/style.css`, variantes `warning` e `reconnecting`, camadas persistente (`reconnecting > sync`) vs toast, `OverlayInfo.hide('sync')` no `syncStatus`, correção de argumentos em `macros.js` e cache-busting nos dois `index.html`.
+- [ ] **Fase 4** — Blindagem Definitiva dos Timers de Nudge (`NudgeGuard` + `.destroy()`)
+- [ ] **Fase 5** — Camada Central de Transporte / Outbox (`ControlOutbox`) em `public_new` e `public`
+- [ ] **Fase 6** — `sync` Não-Destrutivo e Eliminação do Duplo `sync` (`public_new` e `public`)
+- [ ] **Validação Integrada Final** — Suíte completa Fases 1–6 (`cargo check`, `cargo test`, testes Node)
+
+---
+
 ## 1. Contexto Geral e Topologia Real do Ambiente
 
 ```text
@@ -304,7 +318,7 @@ Regras de planejamento de trajetória `plan_ramp_steps(param_spec, current: f64,
 
 ---
 
-### Fase 3 — Modularização e Tematização do `OverlayInfo` (`public_new` + paridade em `public`)
+### ✅ [CONCLUÍDA] Fase 3 — Modularização e Tematização do `OverlayInfo` (`public_new` + paridade em `public`)
 
 **Objetivo:** Eliminar estilos inline e CSS duplicado do `OverlayInfo`, integrar 100% ao sistema YAML de temas em `public_new`, adicionar tipos `warning` e `reconnecting` e criar camada de status persistente isolada de toasts temporários.
 
@@ -701,7 +715,7 @@ Executar com mock de `window`, `document`, DOM element (`isConnected`, `classLis
 ### Ordem de Execução
 1. **Fase 1 (`server_rust`):** `control_config.rs` + `config.rs` + `config.json` + hot-reload em `main.rs` → `cargo test`.
 2. **Fase 2 (`server_rust`):** `state.rs` (`get_control_value` / `get_fx_param_value`) + `midi/ramp.rs` + `midi/mod.rs` + `socket_handlers.rs` (`controlBatch`/`Ack`, `portsList`, `requestConnect`) + `midi_receiver.rs` (`on_physical_midi_in`) → `cargo check && cargo test`.
-3. **Fase 3 (`OverlayInfo` + Temas):** `default.yaml` (`public_new` & `public`) + `theme-engine.js` + `overlay_info.css` + limpeza em `style.css` + `overlay_info.js` (`public_new` & `public`) + correção em `macros.js` (`public_new` & `public`).
+3. **Fase 3 (`OverlayInfo` + Temas) — ✅ CONCLUÍDA:** `default.yaml` (`public_new` & `public`) + `theme-engine.js` + `overlay_info.css` + limpeza em `style.css` + `overlay_info.js` (`public_new` & `public`) + `OverlayInfo.hide('sync')` no `syncStatus` (`socket.js`) + correção em `macros.js` (`public_new` & `public`).
 4. **Fase 4 (`NudgeGuard` + `.destroy()`):** `nudge_guard.js` (`public_new` & `public`) + `channel_strip.js` + `main_view.js` + `outs_view.js` + `auxs_sends.js` + demais controladores de nudge em ambos os frontends + tags `<script>` nos `index.html`.
 5. **Fase 5 (`ControlOutbox`):** `control_outbox.js` (`public_new` & `public`) + guard em `meter_service.js` e `public/modules/socket.js` contra duplo hook do `wasmMidiDispatcher` + `<script>` nos `index.html`.
 6. **Fase 6 (`sync` Não-Destrutivo):** `public_new/modules/services/socket.js` + `public/modules/socket.js` (`portsList`, snapshot de `paired`, preservação de pendentes, remoção de `initUI()` redundante, `onSyncComplete()`).
@@ -721,20 +735,20 @@ Executar com mock de `window`, `document`, DOM element (`isConnected`, `classLis
 | `server_rust` | `src/main.rs` | Modificar | Subir hot-reload watcher + conectar `RampManager` |
 | `public_new` | `modules/core/nudge_guard.js` | **Novo** | Registro global de stop de auto-repeat (`window` pointerup/cancel/blur/visibility/disconnect) |
 | `public_new` | `modules/services/control_outbox.js` | **Novo** | Middleware Outbox: ACK, batch/coalescing, TTL 4 s, proteção offline e `'reconnecting'` |
-| `public_new` | `styles/components/overlay_info.css` | Modificar | Sair do placeholder e definir CSS completo baseado em `--overlay-info-*` |
-| `public_new` | `style.css` | Modificar | Remover bloco duplicado `.overlay-info` / `.overlay-loader` |
-| `public_new` | `themes/default.yaml` | Modificar | Nova seção `# ...` + `overlay_info:` preservando todos os comentários |
-| `public_new` | `modules/services/theme-engine.js` | Modificar | Injetar CSS vars `--overlay-info-*` |
-| `public_new` | `modules/components/overlay_info.js` | Modificar | Remover styles inline hardcoded; camada persistente (`reconnecting`/`sync`) + toasts |
+| `public_new` | `styles/components/overlay_info.css` | ✅ Concluído (Fase 3) | Sair do placeholder e definir CSS completo baseado em `--overlay-info-*` |
+| `public_new` | `style.css` | ✅ Concluído (Fase 3) | Remover bloco duplicado `.overlay-info` / `.overlay-loader` |
+| `public_new` | `themes/default.yaml` | ✅ Concluído (Fase 3) | Nova seção `# ...` + `overlay_info:` preservando todos os comentários |
+| `public_new` | `modules/services/theme-engine.js` | ✅ Concluído (Fase 3) | Injetar CSS vars `--overlay-info-*` |
+| `public_new` | `modules/components/overlay_info.js` | ✅ Concluído (Fase 3) | Remover styles inline hardcoded; camada persistente (`reconnecting`/`sync`) + toasts |
 | `public_new` | `modules/components/channel_strip.js` | Modificar | Fix vazamento `nudgeInterval`, `isConnected`, watchdog 10 s, `NudgeGuard`, `destroy()`, `initUI()` |
 | `public_new` | `modules/screens/main_view.js`, `outs_view.js`, `auxs_sends.js` | Modificar | Chamar `strip.destroy()` antes de limpar DOM e no `deactivate()` |
 | `public_new` | `modules/core/events.js`, `components/macro_fader.js`, `components/volume_geral.js`, `screens/channel_setup/channel_setup_{dynamics,compressor,gate,eq}.js`, `modules/FXS/fx_core.js` | Modificar | Registrar nudges/steppers no `NudgeGuard`, checar `isConnected`, `onpointercancel`, watchdog 10 s |
-| `public_new` | `modules/macros/macros.js` | Modificar | Corrigir ordem de argumentos em `OverlayInfo.show('warning', ...)` |
+| `public_new` | `modules/macros/macros.js` | ✅ Concluído (Fase 3) | Corrigir ordem de argumentos em `OverlayInfo.show('warning', ...)` |
 | `public_new` | `modules/services/meter_service.js` | Modificar | Desativar duplo hook `wasmMidiDispatcher` quando `ControlOutbox` estiver ativo |
-| `public_new` | `modules/services/socket.js` | Modificar | `sync` não-destrutivo (paired diff + preserve pending), `portsList.midiConnected`, `controlConfigUpdated`, `syncStatus` via `hidePersistent` |
-| `public_new` | `index.html` | Modificar | Ordem de scripts (`nudge_guard.js`, `overlay_info.js`, `control_outbox.js`) |
+| `public_new` | `modules/services/socket.js` | Partial (`syncStatus` via `hide('sync')` concluído na Fase 3; Fases 5–6 pendentes) | `sync` não-destrutivo (paired diff + preserve pending), `portsList.midiConnected`, `controlConfigUpdated`, `syncStatus` via `hide('sync')` |
+| `public_new` | `index.html` | Partial (cache-busting Fase 3 concluído; Fases 4–5 pendentes) | Ordem de scripts (`nudge_guard.js`, `overlay_info.js`, `control_outbox.js`) |
 | `public` | `modules/nudge_guard.js` | **Novo** | Paridade do `NudgeGuard` |
 | `public` | `modules/control_outbox.js` | **Novo** | Paridade do `ControlOutbox` |
-| `public` | `themes/default.yaml`, `style.css`, `modules/overlay_info.js`, `modules/macros.js` | Modificar | Paridade visual e funcional de `OverlayInfo` + fix argumentos `macros.js` |
+| `public` | `themes/default.yaml`, `style.css`, `modules/overlay_info.js`, `modules/macros.js` | ✅ Concluído (Fase 3) | Paridade visual e funcional de `OverlayInfo` + fix argumentos `macros.js` |
 | `public` | `modules/{channel_strip,events,auxs_sends,macro_fader,volume_geral,dynamics,compressor,gate,eq}.js`, `modules/FXS/fx_core.js` | Modificar | Paridade completa de blindagem de nudges + `NudgeGuard.stopAll('initUI')` |
-| `public` | `modules/socket.js`, `index.html` | Modificar | Paridade `sync` não-destrutivo, `portsList`, desativar duplo hook WASM, ordem de `<script>` |
+| `public` | `modules/socket.js`, `index.html` | Partial (`syncStatus` + cache-busting Fase 3 concluídos; Fases 4–6 pendentes) | Paridade `sync` não-destrutivo, `portsList`, desativar duplo hook WASM, ordem de `<script>` |

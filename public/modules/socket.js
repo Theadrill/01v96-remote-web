@@ -170,7 +170,7 @@ socket.on('syncStatus', (data) => {
         }
         OverlayInfo.show('sync', text);
     } else {
-        OverlayInfo.hide();
+        OverlayInfo.hide('sync');
     }
 
     if (blocker) {

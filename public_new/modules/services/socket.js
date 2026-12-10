@@ -178,10 +178,11 @@ socket.on('syncStatus', (data) => {
             window.OverlayInfo.show('sync', text);
         }
     } else {
+        // hide('sync') remove só o status de sync, preservando 'reconnecting' se a rede ainda estiver fora
         if (typeof OverlayInfo !== 'undefined' && OverlayInfo && typeof OverlayInfo.hide === 'function') {
-            OverlayInfo.hide();
+            OverlayInfo.hide('sync');
         } else if (typeof window.OverlayInfo !== 'undefined' && window.OverlayInfo && typeof window.OverlayInfo.hide === 'function') {
-            window.OverlayInfo.hide();
+            window.OverlayInfo.hide('sync');
         }
     }
 

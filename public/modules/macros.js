@@ -891,7 +891,7 @@ function selectMacroFromLibrary(manifestOrId) {
         });
         if (alreadyAssigned) {
             if (typeof OverlayInfo !== 'undefined') {
-                OverlayInfo.show('Esta macro ja esta atribuida a outro slot e so permite uma instancia por vez.', 'warning');
+                OverlayInfo.show('warning', 'Esta macro ja esta atribuida a outro slot e so permite uma instancia por vez.');
             } else {
                 alert('Esta macro ja esta atribuida a outro slot e so permite uma instancia por vez.');
             }

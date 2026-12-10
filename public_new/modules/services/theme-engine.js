@@ -543,6 +543,27 @@ var ThemeEngine = (function () {
         if (sp.spinner_offline_track) root.style.setProperty('--splash-spinner-offline-track', sp.spinner_offline_track);
         if (sp.error_color)           root.style.setProperty('--splash-error-color', sp.error_color);
         if (sp.help_color)            root.style.setProperty('--splash-help-color', sp.help_color);
+
+        // Overlay Info (balões de aviso / status de conexão)
+        var oi = theme.overlay_info || {};
+        if (oi.bg_color)           root.style.setProperty('--overlay-info-bg', oi.bg_color);
+        if (oi.reconnecting_bg)    root.style.setProperty('--overlay-info-reconnecting-bg', oi.reconnecting_bg);
+        if (oi.border_width)       root.style.setProperty('--overlay-info-border-width', oi.border_width);
+        if (oi.border_radius)      root.style.setProperty('--overlay-info-radius', oi.border_radius);
+        if (oi.padding)            root.style.setProperty('--overlay-info-padding', oi.padding);
+        if (oi.font_size)          root.style.setProperty('--overlay-info-font-size', oi.font_size);
+        if (oi.font_weight)        root.style.setProperty('--overlay-info-font-weight', oi.font_weight);
+        if (oi.letter_spacing)     root.style.setProperty('--overlay-info-letter-spacing', oi.letter_spacing);
+        if (oi.top_offset)         root.style.setProperty('--overlay-info-top', oi.top_offset);
+        if (oi.z_index)            root.style.setProperty('--overlay-info-z-index', oi.z_index);
+        if (oi.shadow)             root.style.setProperty('--overlay-info-shadow', oi.shadow);
+        if (oi.sync_color)         root.style.setProperty('--overlay-info-sync-color', oi.sync_color);
+        if (oi.success_color)      root.style.setProperty('--overlay-info-success-color', oi.success_color);
+        if (oi.error_color)        root.style.setProperty('--overlay-info-error-color', oi.error_color);
+        if (oi.warning_color)      root.style.setProperty('--overlay-info-warning-color', oi.warning_color);
+        if (oi.info_color)         root.style.setProperty('--overlay-info-info-color', oi.info_color);
+        if (oi.copied_color)       root.style.setProperty('--overlay-info-copied-color', oi.copied_color);
+        if (oi.reconnecting_color) root.style.setProperty('--overlay-info-reconnecting-color', oi.reconnecting_color);
     }
 
     return {

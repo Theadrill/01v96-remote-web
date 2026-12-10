@@ -1,13 +1,142 @@
 /**
  * =========================================================================================
- * COMPONENT STYLES: Tooltips & Status Overlays (overlay_info.css)
+ * COMPONENT STYLES: Overlay Info (overlay_info.css)
  * =========================================================================================
- * Arquitetura Frontend V2 - Camada de Estilos Modulares de Componentes
- *
- * Responsabilidade:
- * - Tooltips informativos, popovers de ajuda rápida e notificações toast flutuantes.
- * - Indicadores visuais de conexão WebSocket / MIDI e alertas de latência.
+ * Balão flutuante de status/avisos (sync, reconectando, sucesso, erro, aviso, info, copiado).
+ * Todos os valores vêm de variáveis `--overlay-info-*` injetadas pelo ThemeEngine a partir da
+ * seção `overlay_info:` do tema YAML. Os fallbacks abaixo preservam o visual anterior quando
+ * o tema ainda não foi carregado.
  * =========================================================================================
  */
 
-/* Placeholder - Regras CSS de overlays e tooltips */
+.overlay-info {
+    position: fixed;
+    top: var(--overlay-info-top, 25px);
+    left: 50%;
+    transform: translateX(-50%);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    gap: 12px;
+    box-sizing: border-box;
+    max-width: 90vw;
+    padding: var(--overlay-info-padding, 10px 20px);
+    background: var(--overlay-info-bg, #000);
+    border: var(--overlay-info-border-width, 2px) solid var(--overlay-info-info-color, #17a2b8);
+    border-radius: var(--overlay-info-radius, 8px);
+    color: var(--overlay-info-info-color, #17a2b8);
+    font-size: var(--overlay-info-font-size, 13px);
+    font-weight: var(--overlay-info-font-weight, bold);
+    letter-spacing: var(--overlay-info-letter-spacing, 1px);
+    box-shadow: var(--overlay-info-shadow, none);
+    z-index: var(--overlay-info-z-index, 10002);
+    pointer-events: none;
+}
+
+/* Especificidade maior que .styled-blockingOverlay (display:none) para poder aparecer */
+.overlay-info.overlay-info--visible {
+    display: flex;
+    animation: slideDownOverlay 0.4s ease-out;
+}
+
+.overlay-info__icon {
+    font-size: 16px;
+}
+
+.overlay-info--sync {
+    border-color: var(--overlay-info-sync-color, #0f0);
+    color: var(--overlay-info-sync-color, #0f0);
+}
+
+.overlay-info--success {
+    border-color: var(--overlay-info-success-color, #28a745);
+    color: var(--overlay-info-success-color, #28a745);
+}
+
+.overlay-info--error {
+    border-color: var(--overlay-info-error-color, #dc3545);
+    color: var(--overlay-info-error-color, #dc3545);
+}
+
+.overlay-info--warning {
+    border-color: var(--overlay-info-warning-color, #ffc107);
+    color: var(--overlay-info-warning-color, #ffc107);
+}
+
+.overlay-info--info {
+    border-color: var(--overlay-info-info-color, #17a2b8);
+    color: var(--overlay-info-info-color, #17a2b8);
+}
+
+.overlay-info--copied {
+    border-color: var(--overlay-info-copied-color, #4da6ff);
+    color: var(--overlay-info-copied-color, #4da6ff);
+}
+
+.overlay-info--reconnecting {
+    background: var(--overlay-info-reconnecting-bg, #1c1500);
+    border-color: var(--overlay-info-reconnecting-color, #ffb020);
+    color: var(--overlay-info-reconnecting-color, #ffb020);
+}
+
+body.is-portrait .overlay-info {
+    width: 90% !important;
+    max-width: 90vw !important;
+    justify-content: center !important;
+    text-align: center !important;
+    padding: 10px 14px !important;
+    font-size: 12px !important;
+    box-sizing: border-box !important;
+}
+
+@media (max-width: 600px) {
+    .overlay-info {
+        width: 90% !important;
+        max-width: 90vw !important;
+        justify-content: center !important;
+        text-align: center !important;
+        padding: 10px 14px !important;
+        font-size: 12px !important;
+        box-sizing: border-box !important;
+    }
+}
+
+@keyframes slideDownOverlay {
+    from {
+        top: -60px;
+        opacity: 0;
+    }
+
+    to {
+        top: var(--overlay-info-top, 25px);
+        opacity: 1;
+    }
+}
+
+.overlay-loader {
+    width: 20px;
+    height: 20px;
+    flex-shrink: 0;
+    border: 3px solid rgba(255, 255, 255, 0.2);
+    border-color: color-mix(in srgb, currentColor 22%, transparent);
+    border-top-color: currentColor;
+    border-radius: 50%;
+    animation: spinOverlay 1s linear infinite;
+}
+
+.overlay-info--reconnecting .overlay-loader {
+    border-color: rgba(255, 176, 32, 0.25);
+    border-color: color-mix(in srgb, currentColor 25%, transparent);
+    border-top-color: currentColor;
+}
+
+@keyframes spinOverlay {
+    0% {
+        transform: rotate(0deg);
+    }
+
+    100% {
+        transform: rotate(360deg);
+    }
+}

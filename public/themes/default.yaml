@@ -344,3 +344,23 @@ channel_setup:
   mini_fader_border: '#262936'
   mini_fader_width: 85px
   mobile_mini_fader_width: 118px
+# Balões de aviso e status (OverlayInfo) — cores por tipo, borda, tipografia e estado de reconexão
+overlay_info:
+  bg_color: '#000000'
+  reconnecting_bg: '#1c1500'
+  border_width: 2px
+  border_radius: 8px
+  padding: 10px 20px
+  font_size: 13px
+  font_weight: '700'
+  letter_spacing: 1px
+  top_offset: 25px
+  z_index: '10002'
+  shadow: none
+  sync_color: '#00ff00'
+  success_color: '#28a745'
+  error_color: '#dc3545'
+  warning_color: '#ffc107'
+  info_color: '#17a2b8'
+  copied_color: '#4da6ff'
+  reconnecting_color: '#ffb020'

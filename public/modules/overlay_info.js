@@ -1,49 +1,43 @@
 /**
  * MOD: OVERLAY INFO
  *
- * Componente reutilizável de overlay de informações flutuante.
- * Substitui o syncShield antigo e pode ser usado para:
- * - Sincronizando... (spinner verde)
- * - Salvou com sucesso (check verde)
- * - Erro ao salvar (X vermelho)
- * - Informação geral (azul)
+ * Componente reutilizável de balão de informação flutuante (topo da tela).
+ * Toda a aparência vive em CSS (`styles/components/overlay_info.css`) e nos tokens
+ * `overlay_info:` do tema YAML (variáveis `--overlay-info-*`). Este arquivo só decide
+ * QUAL estado mostrar e controla classes — nenhuma cor/estilo inline.
+ *
+ * Duas camadas lógicas:
+ *  - Status persistentes (ficam até serem removidos): 'reconnecting', 'sync'.
+ *    Prioridade: reconnecting > sync > demais.
+ *  - Toasts transitórios (somem sozinhos): success, error, warning, info, copied.
+ *    Quando um toast expira, o status persistente de maior prioridade é restaurado.
+ *
+ * API (100% compatível com as chamadas antigas):
+ *  show(type, message, options)   -> toast; 'sync'/'reconnecting' viram persistentes
+ *  hide(expectedType?)            -> sem argumento: limpa toast + 'sync' (preserva 'reconnecting')
+ *  showPersistent(key, type, msg) / hidePersistent(key) / hasPersistent(key)
+ *  isActive() / getActiveType()
  */
 
 const OverlayInfo = (() => {
-    let timeoutId = null;
-    let activeType = null;
-
     const TYPES = {
-        sync: {
-            icon: '<div class="overlay-loader"></div>',
-            borderColor: '#0f0',
-            textColor: '#0f0',
-        },
-        success: {
-            icon: '<span style="font-size:18px;">&#10003;</span>',
-            borderColor: '#28a745',
-            textColor: '#28a745',
-            autoHide: 3000,
-        },
-        error: {
-            icon: '<span style="font-size:18px;">&#10007;</span>',
-            borderColor: '#dc3545',
-            textColor: '#dc3545',
-            autoHide: 5000,
-        },
-        info: {
-            icon: '<span style="font-size:16px;">&#8505;</span>',
-            borderColor: '#17a2b8',
-            textColor: '#17a2b8',
-            autoHide: 3000,
-        },
-        copied: {
-            icon: '<span style="font-size:16px;">📋</span>',
-            borderColor: '#007bff',
-            textColor: '#4da6ff',
-            autoHide: 2000,
-        },
+        sync: { icon: 'loader' },
+        reconnecting: { icon: 'loader' },
+        success: { icon: '&#10003;', autoHide: 3000 },
+        error: { icon: '&#10007;', autoHide: 5000 },
+        warning: { icon: '&#9888;', autoHide: 3500 },
+        info: { icon: '&#8505;', autoHide: 3000 },
+        copied: { icon: '&#128203;', autoHide: 2000 },
     };
+
+    const PERSISTENT_TYPES = ['sync', 'reconnecting'];
+    const PERSISTENT_PRIORITY = { reconnecting: 2, sync: 1 };
+    const VARIANT_PREFIX = 'overlay-info--';
+
+    const persistent = new Map(); // key -> { type, message }
+    let toast = null;             // { type, message }
+    let toastTimer = null;
+    let activeType = null;        // tipo atualmente exibido
 
     function getOrCreateEl() {
         let el = document.getElementById('overlayInfo');
@@ -51,60 +45,124 @@ const OverlayInfo = (() => {
             el = document.createElement('div');
             el.id = 'overlayInfo';
             el.classList.add('overlay-info');
+            el.setAttribute('role', 'status');
+            el.setAttribute('aria-live', 'polite');
             document.body.appendChild(el);
         }
-        el.style.position = 'fixed';
-        el.style.top = '25px';
-        el.style.left = '50%';
-        el.style.transform = 'translateX(-50%)';
-        el.style.zIndex = '10002';
-        el.style.pointerEvents = 'none';
-        el.style.alignItems = 'center';
-        el.style.justifyContent = 'center';
-        el.style.textAlign = 'center';
-        el.style.gap = '12px';
-        el.style.borderRadius = '8px';
-        el.style.padding = '10px 20px';
-        el.style.background = '#000';
-        el.style.fontWeight = 'bold';
-        el.style.fontSize = '13px';
-        el.style.letterSpacing = '1px';
-        el.style.boxSizing = 'border-box';
         return el;
     }
 
-    function show(type, message, options) {
-        const el = getOrCreateEl();
-        const config = TYPES[type] || TYPES.info;
+    function resolveType(type) {
+        return TYPES[type] ? type : 'info';
+    }
 
-        if (timeoutId) {
-            clearTimeout(timeoutId);
-            timeoutId = null;
+    function iconHtml(type) {
+        const icon = TYPES[type].icon;
+        if (icon === 'loader') return '<div class="overlay-loader"></div>';
+        return '<span class="overlay-info__icon">' + icon + '</span>';
+    }
+
+    function topPersistent() {
+        let best = null;
+        persistent.forEach((entry) => {
+            const prio = PERSISTENT_PRIORITY[entry.type] || 0;
+            if (!best || prio > best.prio) best = { entry, prio };
+        });
+        return best ? best.entry : null;
+    }
+
+    function clearVariantClasses(el) {
+        Array.from(el.classList).forEach((cls) => {
+            if (cls.indexOf(VARIANT_PREFIX) === 0) el.classList.remove(cls);
+        });
+    }
+
+    function render() {
+        const current = toast || topPersistent();
+        const el = document.getElementById('overlayInfo');
+
+        if (!current) {
+            activeType = null;
+            if (el) {
+                clearVariantClasses(el);
+                el.classList.remove('overlay-info--visible');
+            }
+            return;
         }
 
-        el.innerHTML = config.icon + '<span>' + message + '</span>';
-        el.style.borderColor = config.borderColor;
-        el.style.color = config.textColor;
-        el.style.display = 'flex';
+        const target = getOrCreateEl();
+        const type = resolveType(current.type);
+        const changed = activeType !== type || target.dataset.message !== current.message;
 
+        if (changed) {
+            target.innerHTML = iconHtml(type) + '<span>' + current.message + '</span>';
+            target.dataset.message = current.message;
+        }
+        clearVariantClasses(target);
+        target.classList.add('overlay-info--visible', VARIANT_PREFIX + type);
         activeType = type;
+    }
 
-        const delay = (options && options.duration) || config.autoHide;
-        if (type !== 'sync' && delay) {
-            timeoutId = setTimeout(hide, delay);
+    function clearToast() {
+        toast = null;
+        if (toastTimer) {
+            clearTimeout(toastTimer);
+            toastTimer = null;
         }
     }
 
-    function hide() {
-        const el = document.getElementById('overlayInfo');
-        if (el) {
-            el.style.display = 'none';
+    function showPersistent(key, type, message) {
+        const resolved = resolveType(type);
+        const isNewKey = !persistent.has(key);
+        persistent.set(key, { type: resolved, message: message });
+        // Só interrompe um toast transitório em andamento se este status persistente
+        // acabou de entrar pela primeira vez E é o de maior prioridade no momento.
+        // Assim, se 'reconnecting' já estiver ativo e o usuário disparar um toast 'warning',
+        // atualizações de texto de 'sync'/'reconnecting' em background não cortam o toast antes dos 3.5s.
+        const top = topPersistent();
+        if (isNewKey && top && top.type === resolved) {
+            clearToast();
         }
-        activeType = null;
-        if (timeoutId) {
-            clearTimeout(timeoutId);
-            timeoutId = null;
+        render();
+    }
+
+    function hidePersistent(key) {
+        if (persistent.delete(key)) render();
+    }
+
+    function show(type, message, options) {
+        const hasExplicitDuration = !!(options && options.duration);
+        if (PERSISTENT_TYPES.indexOf(type) !== -1 && !hasExplicitDuration) {
+            showPersistent(type, type, message);
+            return;
         }
+
+        const resolved = resolveType(type);
+        clearToast();
+        toast = { type: resolved, message: message };
+
+        const delay = (options && options.duration) || TYPES[resolved].autoHide;
+        if (delay) {
+            toastTimer = setTimeout(() => {
+                toastTimer = null;
+                toast = null;
+                render(); // restaura status persistente (ex.: reconnecting) se houver
+            }, delay);
+        }
+        render();
+    }
+
+    function hide(expectedType) {
+        if (expectedType) {
+            if (toast && toast.type === expectedType) clearToast();
+            persistent.forEach((entry, key) => {
+                if (key === expectedType || entry.type === expectedType) persistent.delete(key);
+            });
+        } else {
+            clearToast();
+            persistent.delete('sync'); // 'reconnecting' só sai por hidePersistent('reconnecting')
+        }
+        render();
     }
 
     function isActive() {
@@ -115,5 +173,10 @@ const OverlayInfo = (() => {
         return activeType;
     }
 
-    return { show, hide, isActive, getActiveType };
+    function hasPersistent(key) {
+        return persistent.has(key);
+    }
+
+    window.OverlayInfo = { show, hide, showPersistent, hidePersistent, hasPersistent, isActive, getActiveType };
+    return window.OverlayInfo;
 })();
