@@ -765,15 +765,41 @@ function setServerConfigStatus(msg, color) {
     el.style.color = color || '#aaa';
 }
 
-function refreshServerNameDisplay() {
+// Último nome base efetivamente renderizado: é com ele (e não com o nome novo)
+// que o guard do inputServerName deve comparar, senão um valor renderizado antes
+// (fallback '01V96' no boot ou nome anterior a um rename) nunca é substituído.
+let lastRenderedDeskBaseName = '01V96';
+
+// Render único do nome da mesa: cabeçalho da sidebar (#scn, respeitando o modo
+// nome/relógio e o sufixo offline/demo) e form de config do modal. É chamado pela
+// assinatura do ServerIdentityService (services/server_identity.js) a cada troca de
+// nome e pelo handler connectionState (socket.js) quando o estado muda sem trocar o nome.
+function renderServerName(serverName) {
+    const baseName = serverName || '01V96';
+    if (document.body && document.body.classList.contains('is-offline')) {
+        window.currentScnNameText = window.isDemoMode ? `${baseName} (demo)` : `${baseName} (offline)`;
+    } else {
+        window.currentScnNameText = baseName;
+    }
+
+    const scn = document.getElementById('scn');
+    if (scn && (!window.sidebarScnDisplayMode || window.sidebarScnDisplayMode === 'name')) {
+        scn.innerText = window.currentScnNameText;
+        if (typeof autoScaleElement === 'function') autoScaleElement(scn);
+    }
+
     const el = document.getElementById('configServerNameDisplay');
     const input = document.getElementById('inputServerName');
-    const name = window.serverName || '01V96';
-    if (el) el.textContent = name;
-    if (input && (!input.value || input.value === window.serverName)) {
-        input.value = name;
+    if (el) el.textContent = baseName;
+    if (input && (!input.value || input.value === window.serverName || input.value === lastRenderedDeskBaseName)) {
+        input.value = baseName;
     }
-    autoScaleElement(document.getElementById('scn'));
+    lastRenderedDeskBaseName = baseName;
+}
+
+// Assinatura única: toda troca de nome (socket/setup/rename/reset) repinta via esta chamada.
+if (window.ServerIdentity && typeof window.ServerIdentity.subscribe === 'function') {
+    window.ServerIdentity.subscribe(function (name) { renderServerName(name); });
 }
 
 window.saveServerName = function () {
@@ -819,18 +845,10 @@ window.onRenameResult = function (data) {
     if (data.success) {
         setServerConfigStatus('Nome atualizado.', '#5cacee');
         window.setServerName(data.server_name || window.serverName);
-        refreshServerNameDisplay();
         // Re-busca para garantir consistência
         if (typeof socket !== 'undefined') socket.emit('getServerName');
     } else {
         setServerConfigStatus(data.error || 'Erro ao renomear.', '#ff6b6b');
-    }
-};
-
-window.onServerRenamed = function (data) {
-    if (data && data.server_name) {
-        window.setServerName(data.server_name);
-        refreshServerNameDisplay();
     }
 };
 
@@ -942,7 +960,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!configModal) return;
     const observer = new MutationObserver(() => {
         if (configModal.style.display === 'flex') {
-            refreshServerNameDisplay();
+            renderServerName(window.serverName);
             updateMacrosState();
             updateDesktopScrollbarState();
             fetchAndRenderNetworkInfo();

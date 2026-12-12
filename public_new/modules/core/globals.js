@@ -292,10 +292,11 @@ let activeMix = 1;
 window.tecnicoPasswordPresent = false;
 window.envStatus = 'unknown';
 window.serverName = null;
-// Fonte única de escrita do nome da mesa: normaliza o valor, grava o estado
-// e delega a atualização do título da aba ao PageTitleService (services/page_title.js),
-// quando presente. Handlers de socket/setup/rename devem usar este setter em
-// vez de atribuir window.serverName diretamente.
+// Escrita do nome da mesa: fallback até o ServerIdentityService
+// (services/server_identity.js) carregar e redefinir window.setServerName
+// com notificação aos assinantes. Páginas sem esse service (tests.html)
+// usam este fallback, que só mantém estado + título. Handlers devem usar
+// este setter em vez de atribuir window.serverName diretamente.
 window.setServerName = function (name) {
     const trimmed = (name === null || name === undefined) ? '' : String(name).trim();
     window.serverName = trimmed || null;

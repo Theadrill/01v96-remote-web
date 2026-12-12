@@ -1153,18 +1153,10 @@ socket.on('connectionState', (state) => {
     window.isDemoMode = !!state.demo_mode;
     document.body.classList.toggle('is-offline', !state.connected);
     const scn = document.getElementById('scn');
-    const baseName = window.serverName || '01V96';
-    if (state.connected) {
-        window.currentScnNameText = baseName;
-        if (scn) scn.style.color = '#0f0';
-    } else {
-        window.currentScnNameText = state.demo_mode ? `${baseName} (demo)` : `${baseName} (offline)`;
-        if (scn) scn.style.color = state.demo_mode ? '#ffc107' : '#dc3545';
-    }
-    if ((!window.sidebarScnDisplayMode || window.sidebarScnDisplayMode === 'name') && scn) {
-        scn.innerText = window.currentScnNameText;
-        if (typeof autoScaleElement === 'function') autoScaleElement(scn);
-    }
+    if (scn) scn.style.color = state.connected ? '#0f0' : (state.demo_mode ? '#ffc107' : '#dc3545');
+    // O texto do #scn (nome + sufixo offline/demo) é responsabilidade da sidebar;
+    // re-renderiza porque o estado de conexão muda o sufixo mesmo sem trocar o nome.
+    if (typeof renderServerName === 'function') renderServerName(window.serverName);
     const overlay = document.getElementById('offlineOverlay');
     if (overlay) {
         if (state.connected) {
@@ -1486,12 +1478,6 @@ socket.on('serverName', (data) => {
     if (!data) return;
     if (data.server_name) {
         window.setServerName(data.server_name);
-        // Atualiza o sidebar mesmo se isDemoMode ainda não foi definido
-        // (a próxima connectionState/portsList vai re-aplicar com o estado correto).
-        if (window.isDemoMode !== undefined) {
-            applyServerNameToSidebar(data.server_name);
-        }
-        if (typeof window.onServerRenamed === 'function') window.onServerRenamed(data);
     }
 });
 
@@ -1499,26 +1485,9 @@ socket.on('renameResult', (data) => {
     if (typeof window.onRenameResult === 'function') window.onRenameResult(data);
 });
 
-function applyServerNameToSidebar(serverName) {
-    const scn = document.getElementById('scn');
-    if (!scn) return;
-    const baseName = serverName || '01V96';
-    if (document.body.classList.contains('is-offline')) {
-        window.currentScnNameText = window.isDemoMode ? `${baseName} (demo)` : `${baseName} (offline)`;
-    } else {
-        window.currentScnNameText = baseName;
-    }
-    if ((!window.sidebarScnDisplayMode || window.sidebarScnDisplayMode === 'name') && scn) {
-        scn.innerText = window.currentScnNameText;
-        if (typeof autoScaleElement === 'function') autoScaleElement(scn);
-    }
-}
-
 socket.on('serverRenamed', (data) => {
     if (data && data.server_name) {
         window.setServerName(data.server_name);
-        applyServerNameToSidebar(data.server_name);
-        if (typeof window.onServerRenamed === 'function') window.onServerRenamed(data);
     }
 });
 

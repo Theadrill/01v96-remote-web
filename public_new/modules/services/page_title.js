@@ -6,8 +6,9 @@
  * - Formatar e aplicar o título da aba do navegador (document.title).
  * - Título padrão (sem mesa conectada): "01V96 - LIVE SAFE" (mesmo do <title> estático).
  * - Com nome da mesa: "01V96 - <nome configurado no servidor>".
- * A escrita do nome em si é centralizada em window.setServerName() (core/globals.js),
- * que delega a atualização do título para cá.
+ * O nome é centralizado no ServerIdentityService (services/server_identity.js);
+ * este service assina as trocas de nome e aplica o título. Sem o identity
+ * service, sincroniza a partir de window.serverName.
  * =========================================================================================
  */
 
@@ -16,7 +17,11 @@
         constructor() {
             this._brand = '01V96';
             this._defaultTitle = '01V96 - LIVE SAFE';
-            this.sync();
+            if (typeof window !== 'undefined' && window.ServerIdentity && typeof window.ServerIdentity.subscribe === 'function') {
+                window.ServerIdentity.subscribe((name) => this.setDeskName(name));
+            } else {
+                this.sync();
+            }
         }
 
         _normalize(name) {
@@ -42,7 +47,12 @@
         }
 
         sync() {
-            const current = (typeof window !== 'undefined') ? window.serverName : null;
+            let current = null;
+            if (typeof window !== 'undefined') {
+                current = (window.ServerIdentity && typeof window.ServerIdentity.getName === 'function')
+                    ? window.ServerIdentity.getName()
+                    : window.serverName;
+            }
             return this.setDeskName(current);
         }
     }
