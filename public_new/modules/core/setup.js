@@ -213,12 +213,24 @@
     // em que o rename foi disparado a partir da tela de cadastro: nesse caso,
     // fechamos a splash e entramos na tela principal em vez de mostrar o status
     // no modal de configurações.
-    (function wrapRenameResult() {
+    // O registro é adiado para o DOMContentLoaded porque este módulo (camada 1)
+    // carrega antes do sidebar.js (camada 3): registrar já sobrescreveria/
+    // perderia o handler original. No DOMContentLoaded todos os scripts já
+    // carregaram, então capturamos o handler da sidebar e registramos por último.
+    function wrapRenameResult() {
         const original = window.onRenameResult;
         window.onRenameResult = function (data) {
             if (!data) return;
+            const splash = document.getElementById('splashScreen');
             const splashSetup = document.getElementById('splashSetup');
-            const isSetupScreenVisible = splashSetup && splashSetup.style.display !== 'none';
+            // Visibilidade real: style.display '' (padrão via CSS) NÃO conta como
+            // visível — só o setup efetivamente exibido pela splash conta.
+            const setupComputed = (splashSetup && typeof window.getComputedStyle === 'function')
+                ? window.getComputedStyle(splashSetup).display
+                : (splashSetup ? splashSetup.style.display : 'none');
+            const isSetupScreenVisible = !!(splash && splashSetup
+                && splash.style.display !== 'none'
+                && setupComputed !== 'none');
             if (isSetupScreenVisible) {
                 if (data.success) {
                     window.envStatus = 'complete';
@@ -235,7 +247,8 @@
             }
             if (typeof original === 'function') original(data);
         };
-    })();
+    }
+    document.addEventListener('DOMContentLoaded', wrapRenameResult);
 
     window.onSetupCompleted = function (data) {
         if (!data) return;
