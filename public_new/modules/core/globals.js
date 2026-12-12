@@ -292,6 +292,18 @@ let activeMix = 1;
 window.tecnicoPasswordPresent = false;
 window.envStatus = 'unknown';
 window.serverName = null;
+// Fonte única de escrita do nome da mesa: normaliza o valor, grava o estado
+// e delega a atualização do título da aba ao PageTitleService (services/page_title.js),
+// quando presente. Handlers de socket/setup/rename devem usar este setter em
+// vez de atribuir window.serverName diretamente.
+window.setServerName = function (name) {
+    const trimmed = (name === null || name === undefined) ? '' : String(name).trim();
+    window.serverName = trimmed || null;
+    if (window.PageTitleService && typeof window.PageTitleService.setDeskName === 'function') {
+        window.PageTitleService.setDeskName(window.serverName);
+    }
+    return window.serverName;
+};
 const savedRole = safeGetLocalStorage('01v96_role', null);
 
 /**

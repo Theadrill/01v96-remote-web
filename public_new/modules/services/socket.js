@@ -48,7 +48,7 @@ function applySetupStatus(data) {
     if (!data) return;
     if (typeof window.clearSplashConnTimer === 'function') window.clearSplashConnTimer();
     if (data.env_status) window.envStatus = data.env_status;
-    if (data.server_name) window.serverName = data.server_name;
+    if (data.server_name) window.setServerName(data.server_name);
     if (typeof data.tecnico_password_present === 'boolean') {
         window.tecnicoPasswordPresent = data.tecnico_password_present;
     }
@@ -1194,7 +1194,7 @@ socket.on('portsList', (data) => {
 
     window.tecnicoPasswordPresent = Boolean(data.tecnicoPasswordPresent ?? data.tecnicoPassword);
     if (data.serverName) {
-        window.serverName = data.serverName;
+        window.setServerName(data.serverName);
     }
     if (data.envStatus) {
         window.envStatus = data.envStatus;
@@ -1460,7 +1460,7 @@ socket.on('setupResult', (data) => {
 
 socket.on('setupCompleted', (data) => {
     window.envStatus = 'complete';
-    window.serverName = (data && data.server_name) || window.serverName;
+    window.setServerName((data && data.server_name) || window.serverName);
     if (typeof window.onSetupCompleted === 'function') window.onSetupCompleted(data);
 });
 
@@ -1485,7 +1485,7 @@ socket.on('setupStatus', (data) => {
 socket.on('serverName', (data) => {
     if (!data) return;
     if (data.server_name) {
-        window.serverName = data.server_name;
+        window.setServerName(data.server_name);
         // Atualiza o sidebar mesmo se isDemoMode ainda não foi definido
         // (a próxima connectionState/portsList vai re-aplicar com o estado correto).
         if (window.isDemoMode !== undefined) {
@@ -1516,7 +1516,7 @@ function applyServerNameToSidebar(serverName) {
 
 socket.on('serverRenamed', (data) => {
     if (data && data.server_name) {
-        window.serverName = data.server_name;
+        window.setServerName(data.server_name);
         applyServerNameToSidebar(data.server_name);
         if (typeof window.onServerRenamed === 'function') window.onServerRenamed(data);
     }

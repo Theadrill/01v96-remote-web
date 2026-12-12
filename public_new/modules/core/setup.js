@@ -197,7 +197,7 @@
         if (!data) return;
         if (data.success) {
             window.envStatus = 'complete';
-            window.serverName = data.server_name || window.serverName;
+            window.setServerName(data.server_name || window.serverName);
             window.tecnicoPasswordPresent = true;
             try {
                 localStorage.setItem('01v96_role', 'technician');
@@ -222,7 +222,7 @@
             if (isSetupScreenVisible) {
                 if (data.success) {
                     window.envStatus = 'complete';
-                    window.serverName = data.server_name || window.serverName;
+                    window.setServerName(data.server_name || window.serverName);
                     try {
                         localStorage.setItem('01v96_role', 'technician');
                     } catch (e) { /* localStorage indisponível */ }
@@ -240,7 +240,7 @@
     window.onSetupCompleted = function (data) {
         if (!data) return;
         window.envStatus = data.env_status || 'complete';
-        window.serverName = data.server_name || window.serverName;
+        window.setServerName(data.server_name || window.serverName);
     };
 
     document.addEventListener('DOMContentLoaded', () => {

@@ -818,7 +818,7 @@ window.onRenameResult = function (data) {
     if (!data) return;
     if (data.success) {
         setServerConfigStatus('Nome atualizado.', '#5cacee');
-        window.serverName = data.server_name || window.serverName;
+        window.setServerName(data.server_name || window.serverName);
         refreshServerNameDisplay();
         // Re-busca para garantir consistência
         if (typeof socket !== 'undefined') socket.emit('getServerName');
@@ -829,7 +829,7 @@ window.onRenameResult = function (data) {
 
 window.onServerRenamed = function (data) {
     if (data && data.server_name) {
-        window.serverName = data.server_name;
+        window.setServerName(data.server_name);
         refreshServerNameDisplay();
     }
 };
@@ -844,7 +844,7 @@ window.onResetResult = function (data) {
 
 window.onConfigReset = function () {
     window.envStatus = 'not_found';
-    window.serverName = null;
+    window.setServerName(null);
     try {
         localStorage.removeItem('01v96_role');
         localStorage.removeItem('01v96_mix');
