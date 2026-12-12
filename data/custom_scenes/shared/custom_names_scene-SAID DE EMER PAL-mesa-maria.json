@@ -1,0 +1,170 @@
+{
+  "scene_name": "SAID DE EMER PAL",
+  "scene_id": 63,
+  "channels": {
+    "33": {
+      "name": "STER",
+      "short": "STER"
+    },
+    "37": {
+      "name": "STER",
+      "short": "STER"
+    },
+    "3": {
+      "name": "SURDAO",
+      "short": "SURD"
+    },
+    "27": {
+      "name": "",
+      "short": "    "
+    },
+    "36": {
+      "name": "CH 36",
+      "short": "CH36"
+    },
+    "9": {
+      "name": "CAVACO",
+      "short": "CAVA"
+    },
+    "40": {
+      "name": "CH 40",
+      "short": "CH40"
+    },
+    "26": {
+      "name": "",
+      "short": "    "
+    },
+    "2": {
+      "name": "CHIMBAL",
+      "short": "CHIM"
+    },
+    "15": {
+      "name": "REGENCIA",
+      "short": "REGE"
+    },
+    "19": {
+      "name": "MIC VIOL",
+      "short": "MICV"
+    },
+    "4": {
+      "name": "PANDEIRO",
+      "short": "PAND"
+    },
+    "17": {
+      "name": "MIC PAND",
+      "short": "MICP"
+    },
+    "21": {
+      "name": "DJ",
+      "short": "DJ  "
+    },
+    "29": {
+      "name": "VOZES",
+      "short": "VOZE"
+    },
+    "12": {
+      "name": "REG VIOL",
+      "short": "REGV"
+    },
+    "14": {
+      "name": "MIC AKG",
+      "short": "MICA"
+    },
+    "24": {
+      "name": "TOMS",
+      "short": "TOMS"
+    },
+    "8": {
+      "name": "",
+      "short": "    "
+    },
+    "13": {
+      "name": "",
+      "short": "    "
+    },
+    "38": {
+      "name": "CH 38",
+      "short": "CH38"
+    },
+    "31": {
+      "name": "TANT AGUDO",
+      "short": "TANT"
+    },
+    "6": {
+      "name": "",
+      "short": "    "
+    },
+    "20": {
+      "name": "MIC TANTAN",
+      "short": "MICT"
+    },
+    "35": {
+      "name": "STER",
+      "short": "STER"
+    },
+    "39": {
+      "name": "STER",
+      "short": "STER"
+    },
+    "11": {
+      "name": "MIC CAVACO",
+      "short": "MICC"
+    },
+    "30": {
+      "name": "PAND AGUDO",
+      "short": "PAND"
+    },
+    "18": {
+      "name": "MIC DJ",
+      "short": "MICD"
+    },
+    "25": {
+      "name": "",
+      "short": "    "
+    },
+    "7": {
+      "name": "",
+      "short": "    "
+    },
+    "10": {
+      "name": "VIOLAO",
+      "short": "VIOL"
+    },
+    "1": {
+      "name": "BUMBO",
+      "short": "BUMB"
+    },
+    "34": {
+      "name": "CH 34",
+      "short": "CH34"
+    },
+    "32": {
+      "name": "KICK AGUDO",
+      "short": "KICK"
+    },
+    "5": {
+      "name": "TANTAN",
+      "short": "TANT"
+    },
+    "23": {
+      "name": "SURDO BAT",
+      "short": "SURD"
+    },
+    "16": {
+      "name": "CEL",
+      "short": "CEL "
+    },
+    "master": {
+      "name": "STEREO",
+      "short": "STER"
+    },
+    "22": {
+      "name": "DJ2",
+      "short": "DJ2 "
+    },
+    "28": {
+      "name": "",
+      "short": "    "
+    }
+  }
+}

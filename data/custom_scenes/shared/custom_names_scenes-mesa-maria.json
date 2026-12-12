@@ -168,6 +168,12 @@
       "physical_scene": "PGD ONLINE PAL",
       "physical_id": 56,
       "file": "custom_names_scene-PGD ONLINE PAL-mesa-maria.json"
+    },
+    {
+      "custom_name": "SAID DE EMER PAL",
+      "physical_scene": "SAID DE EMER PAL",
+      "physical_id": 63,
+      "file": "custom_names_scene-SAID DE EMER PAL-mesa-maria.json"
     }
   ]
 }
