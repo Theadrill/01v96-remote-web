@@ -12,7 +12,7 @@
 
 A implementação segue o plano com boa fidelidade. As seis fases estão presentes, o backend compila e a suíte Rust passa inteira (**70/70**), e os arquivos JS alterados passam no `node --check`. As peças mais críticas (outbox idêntico nos dois frontends, NudgeGuard, OverlayInfo persistente/toast, `controlBatch` + ACK, rampa com cancelamento conservador) estão implementadas de verdade, não só documentadas.
 
-**Veredito:** tecnicamente subível, mas eu **não liberaria para produção sem resolver o achado A-01**. O ponto de maior risco é o `sync` não-destrutivo da Fase 6: ele deixou de reconstruir a UI em toda reconexão, mas só reconcilia uma parte dos campos do canal no lugar. O restante (phase, insert, stereo, buses, EQ/comp/gate, aux pre/post etc.) continua dependendo do `initUI()` que agora não roda. Ou seja, o sync continua trazendo o estado do servidor para o `GlobalState` local, mas a tela pode não refletir tudo o que chegou.
+**Veredito:** tecnicamente subível. O achado A-01 (sync in-place incompleto) foi corrigido depois desta revisão inicial; os demais achados continuam abertos. O ponto que motivou a correção é o `sync` não-destrutivo da Fase 6: ele deixou de reconstruir a UI em toda reconexão, mas só reconciliava uma parte dos campos do canal no lugar. O restante (phase, insert, stereo, buses, EQ/comp/gate, aux pre/post etc.) continuava dependendo do `initUI()` que agora não roda. Ou seja, o sync continua trazendo o estado do servidor para o `GlobalState` local, mas a tela podia não refletir tudo o que chegou.
 
 Os demais achados são de severidade média/baixa: inconsistência antiga no índice de ST IN, default `midi_ramp_always=true` divergindo do `config.json` (`false`), tuning inicial sem `sanitized()`, preservação de pendência incompleta para pan de mixes/buses e acoplamento de deploy entre outbox novo e servidor novo.
 
@@ -53,9 +53,10 @@ Severidade: **Alto** = pode levar a estado errado em produção; **Médio** = co
 
 ### A-01 — Alto — `sync` in-place não reconcilia todo o estado do canal
 
+- **Status:** ✅ corrigido em 12/12/2026 (verificação unitária; falta validação ao vivo com a mesa).
 - **Evidência:** `public_new/modules/services/socket.js:962-979` e `public/modules/socket.js:914-925`. O caminho "sem rebuild" chama `updateUI(...)` para fader/on/solo, atualiza pan indicator, `checkMasterSoloIndicator`, badges de patch, locks, `PatchRegistry` e routing. Mas `ChannelState` (`server_rust/src/state.rs:58`) carrega também `phase`, `att`, `insert`, `buses`, `stereo`, `eq`, `comp`, `gate`, `pairedWith`, `auxNOn`/pre etc. Só o `initUI()` (`public_new/modules/components/channel_strip.js:3114+`) pinta esses campos.
 - **Impacto:** após reconexão (ou qualquer sync com UI já renderizada), a tela pode divergir da mesa para phase, insert, roteamento de bus, stereo, EQ/dinâmica, pré/pós de aux. O operador decide em cima de estado velho.
-- **Recomendação:** ou estender a reconciliação campo a campo, ou reconstruir quando uma assinatura completa de estado (não só `paired`) mudar, ou reconstruir sempre em reconexão (mantendo o caminho in-place apenas para syncs de "mesma sessão").
+- **Correção aplicada:** o `sync` agora calcula também uma **assinatura estrutural** do estado (todos os campos que o caminho in-place não reconcilia, ignorando os que ele já atualiza: value/on/solo/pan, patch, nomes e auxN) e reconstrói a UI quando essa assinatura muda. Implementado nos dois `socket.js`. Verificado com `node --check` e um teste que extrai o bloco real dos dois arquivos e cobre: estabilidade da assinatura, detecção de mudança em EQ, insert, bus assign, stereo, comp, gate e pareamento, e ignorância dos campos reconciliados in-place (inclusive valor circular não lançando). Não foi validado ao vivo com a 01V96.
 
 ### A-02 — Médio — Índice de ST IN inconsistente no `sync`
 

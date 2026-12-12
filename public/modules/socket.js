@@ -766,7 +766,33 @@ socket.on('sync', (s) => {
         for (let i = 0; i < 8; i++) sig += (busesState[i] && busesState[i].paired) ? '1' : '0';
         return sig;
     };
+    // A-01: o caminho in-place só reconcilia fader/on/solo/pan (além de patch,
+    // locks e nomes via resolvedNamesUpdated). Campos que apenas o initUI()
+    // pinta (phase, insert, buses, stereo, eq, comp, gate, pareamento...) devem
+    // forçar rebuild quando mudarem; caso contrário a tela fica velha após uma
+    // reconexão. Campos já reconciliados ficam de fora para não destruir o DOM
+    // sem necessidade.
+    const STRUCTURAL_SKIP = { value: 1, on: 1, solo: 1, pan: 1, patch: 1, name: 1, nameChars: 1, physicalName: 1 };
+    const structuralSigOf = (obj) => {
+        if (!obj) return '';
+        return Object.keys(obj).sort()
+            .filter((k) => !STRUCTURAL_SKIP[k] && !/^aux\d/.test(k))
+            .map((k) => {
+                try { return k + ':' + JSON.stringify(obj[k]); }
+                catch (e) { return k + ':?'; }
+            })
+            .join(',');
+    };
+    const buildStructuralSignature = () => {
+        let sig = '';
+        for (let i = 0; i < 40; i++) sig += structuralSigOf(channelStates[i]) + '|';
+        for (let i = 0; i < 8; i++) sig += structuralSigOf(mixesState[i]) + '|';
+        for (let i = 0; i < 8; i++) sig += structuralSigOf(busesState[i]) + '|';
+        sig += structuralSigOf(masterState);
+        return sig;
+    };
     const prevPairedSignature = buildPairedSignature();
+    const prevStructuralSignature = buildStructuralSignature();
     const fadersEl = document.getElementById('faders-container');
     const hadRenderedUI = Boolean(fadersEl && fadersEl.children && fadersEl.children.length > 0);
 
@@ -914,14 +940,18 @@ socket.on('sync', (s) => {
         if (typeof updateSceneDisplay === 'function') updateSceneDisplay();
     }
 
-    // Fase 6: reconstruir o DOM só na primeira carga ou se o pareamento
-    // mudou; caso contrário os updateUI acima já reconciliaram no lugar
+    // Fase 6: reconstruir o DOM só na primeira carga, se o pareamento mudou
+    // ou se algum campo que o caminho in-place não reconcilia mudou (A-01);
+    // caso contrário os updateUI acima já reconciliaram no lugar
     // (preservando strips debaixo do dedo e nomes já resolvidos no DOM).
     const nextPairedSignature = buildPairedSignature();
-    const needsStructuralRebuild = !hadRenderedUI || (prevPairedSignature !== nextPairedSignature);
+    const nextStructuralSignature = buildStructuralSignature();
+    const needsStructuralRebuild = !hadRenderedUI
+        || (prevPairedSignature !== nextPairedSignature)
+        || (prevStructuralSignature !== nextStructuralSignature);
 
     if (needsStructuralRebuild && typeof initUI === 'function') {
-        console.log("♻️ [SOCKET] Reconstruindo UI após Sync (primeira carga ou mudança de Pair)");
+        console.log("♻️ [SOCKET] Reconstruindo UI após Sync (primeira carga, mudança de Pair ou de estado estrutural)");
 
         initUI();
         // 🔑 NÃO chamamos requestGlobalNames() aqui — os globals já estão em memória
