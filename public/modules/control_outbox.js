@@ -393,7 +393,12 @@
             !!(inFlightBatch && entryValid(inFlightBatch.entries.get(key)));
     }
     function isEchoBlockedKey(key) {
-        if (isPendingKey(key)) return true;
+        // Apenas a janela de uma rampa smooth já despachada bloqueia o eco
+        // (degraus intermediários não devem mover o polegar de quem já está
+        // no alvo). Pendente/em voo NÃO bloqueia: macros via MixerAPI só
+        // emitem e dependem do eco do servidor para virar o estado local —
+        // bloquear o eco de toggle/fader deixava a UI do executor divergente
+        // da mesa até o próximo sync (bug observado ao vivo no smart toggle).
         var until = recentRampUntil.get(key);
         return until !== undefined && now() <= until;
     }
@@ -416,11 +421,17 @@
         isControlPending: function (type, channel) { return isPendingKey(controlKey(type, chKey(channel))); },
         isPanPending: function (channel) { return isPendingKey(panKey(channel)); },
         isFxParamPending: function (slot, param) { return isPendingKey(fxKey(slot, param)); },
-        // Verdadeiro enquanto o servidor ainda pode devolver degraus de rampa
-        // deste comando: o frontend não deve deixar o update mover o polegar.
-        isControlEchoBlocked: function (type, channel) { return isEchoBlockedKey(controlKey(type, chKey(channel))); },
+        // Verdadeiro apenas durante a janela de degraus de uma rampa smooth
+        // já despachada: o frontend não deve deixar o update mover o polegar.
+        // Toggles nunca bloqueiam — o eco deles é a única fonte que vira o
+        // estado local de comandos emitidos via MixerAPI (macros).
+        isControlEchoBlocked: function (type, channel) {
+            return !isToggleType(type) && isEchoBlockedKey(controlKey(type, chKey(channel)));
+        },
         isPanEchoBlocked: function (channel) { return isEchoBlockedKey(panKey(channel)); },
-        isFxParamEchoBlocked: function (slot, param) { return isEchoBlockedKey(fxKey(slot, param)); },
+        isFxParamEchoBlocked: function (slot, param) {
+            return param !== 52 && param !== 49 && isEchoBlockedKey(fxKey(slot, param));
+        },
         // Introspecção (testes/diagnóstico).
         pendingCount: function () { return pendingMap.size; },
         inFlightBatchId: function () { return inFlightBatch ? inFlightBatch.batchId : null; },
