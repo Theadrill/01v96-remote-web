@@ -51,7 +51,7 @@
   "control_outbox_ttl_ms": 4000,
   "control_batch_interval_ms": 60,
   "midi_ramp_enabled": true,
-  "midi_ramp_always": true,
+  "midi_ramp_always": false,
   "midi_ramp_on_decrease": false,
   "midi_ramp_min_jump_db": 2.0,
   "midi_ramp_step_db": 1.0,
