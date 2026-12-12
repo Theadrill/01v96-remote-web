@@ -25,7 +25,7 @@
 > **Para os próximos modelos:** Atualize este checklist conforme concluir cada fase. As **Fases 1, 2, 3 e 4** já foram implementadas e validadas com testes unitários (Fases 1, 3 e 4 commitadas; Fase 2 concluída no working tree) — **NÃO as refaça**; avance diretamente para a próxima fase pendente conforme instrução do usuário (a ordem pendente é **5 → 6**).
 
 - [x] **Fase 1 — CONCLUÍDA** — Configuração Dinâmica no `config.json` com Hot-Reload (`server_rust`): `control_config.rs` com `ControlTuningConfig` (9 campos, defaults serde, `.sanitized()` com clamps, `From<&AppConfig>`), watcher de 2 s que nunca aborta o servidor em JSON inválido e faz broadcast de `controlConfigUpdated`; `AppConfig` com os 9 campos + migração idempotente em `AppConfig::load()`; `portsList` passou a expor `midiConnected` e `controlConfig` (chaves aditivas, `"sync"` intocado). Validado com `cargo check` + `cargo test` (7 testes novos, 0 falhas).
-- [x] **Fase 2 — CONCLUÍDA** — Motor Genérico de Rampa Econômica e Handler `controlBatch` (`server_rust`): novo `midi/ramp.rs` (`RampKind`/`RampKey`, `ParamScale`, curvas raw↔dB da 01V96, `plan_ramp_steps` puro e `RampManager` com tokens + janela de eco de 500 ms); `state.rs` com `get_control_value`/`get_fx_param_value`; `control`, `setPan` e `changeFxParam` refatorados para helpers que passam pela rampa; novo listener `controlBatch` com dedupe (última ocorrência vence) e `controlBatchAck`; `requestConnect` aceita `skipSync`; `midi_receiver.rs` cancela rampa em toque físico (eco esperado não cancela); `main.rs` conecta o `RampManager`. Validado com `cargo check` + `cargo test` (68 testes, 0 falhas).
+- [x] **Fase 2 — CONCLUÍDA** — Motor Genérico de Rampa Econômica e Handler `controlBatch` (`server_rust`): novo `midi/ramp.rs` (`RampKind`/`RampKey`, `ParamScale`, curvas raw↔dB da 01V96, `plan_ramp_steps` puro e `RampManager` com token + cancelamento conservador por confirmações); `state.rs` com `get_control_value`/`get_fx_param_value`; `control`, `setPan` e `changeFxParam` refatorados para helpers que passam pela rampa; novo listener `controlBatch` com dedupe (última ocorrência vence) e `controlBatchAck` (sempre, com `accepted` e `applied`); `requestConnect` aceita `skipSync`; `midi_receiver.rs` cancela rampa em toque físico (eco esperado não cancela; 2 leituras divergentes seguidas confirmam o toque); `main.rs` conecta o `RampManager`. Pós-QA: mapa de canal único em `midi/channel.rs`, planejadores e handlers deduplicados, guard para `max_steps < 2`. Validado com `cargo check` + `cargo test` (70 testes, 0 falhas).
 - [x] **Fase 3 — CONCLUÍDA** — Modularização e Tematização do `OverlayInfo` (`public_new` + paridade em `public`): tokens YAML `overlay_info:` nos dois `default.yaml`, injeção das 18 CSS vars `--overlay-info-*` no `ThemeEngine`, CSS modular em `public_new/styles/components/overlay_info.css` com remoção da duplicata no `public_new/style.css`, variantes `warning` e `reconnecting`, camadas persistente (`reconnecting > sync`) vs toast, `OverlayInfo.hide('sync')` no `syncStatus`, correção de argumentos em `macros.js` e cache-busting nos dois `index.html`.
 - [x] **Fase 4 — CONCLUÍDA** — Blindagem Definitiva dos Timers de Nudge (`NudgeGuard` + `.destroy()`): módulo central `nudge_guard.js` nos dois frontends (pointerup/pointercancel/blur/visibility/disconnect + `createAutoRepeat` com watchdog de 10 s), `ChannelStrip` com correção do vazamento de `nudgeInterval`, checagem de `isConnected`/`element`, `_activeNudgeStops` e `destroy()`; `_destroyAllStrips()` em `MainView`/`OutsView`/`AuxSendsView`; `stopAll('initUI')` nos dois `initUI`; guard aplicado em events/macro_fader/volume_geral/dynamics/eq/fx_core (ambos os frontends); `onpointercancel` adicionado aos botões de compressor/gate/Q; cache-busting e ordem de `<script>` atualizados. Validado com harness Node (53 asserções, 0 falhas).
 - [ ] **Fase 5** — Camada Central de Transporte / Outbox (`ControlOutbox`) em `public_new` e `public`
@@ -208,10 +208,10 @@ Adicionar à struct `AppConfig` em `server_rust/src/config.rs` (sempre com `#[se
 **Objetivo:** Processar comandos individuais (`control`, `setPan`, `changeFxParam`) e lotes (`controlBatch` com `controlBatchAck`), aplicando rampa econômica genérica a qualquer parâmetro contínuo e cancelando imediatamente em nova interação web ou toque físico na mesa.
 
 > **Resumo do que foi entregue (referência para as próximas fases):**
-> - `server_rust/src/midi/ramp.rs`: `RampKey`/`RampKind`, `ParamScale` + `classify_control_scale`/`classify_fx_scale` (toggles nunca rampeiam), curva raw↔dB idêntica à de `globals.js`, `plan_ramp_steps` puro (faders com piso de `-55 dB` ao sair de `-∞`, décimos de dB, dB inteiros e parâmetros sem unidade) e `RampManager` (`plan`/`is_active`/`note_step`/`on_physical_midi_in`/`finish`) com token monotônico e janela de eco de 500 ms (±1.5 raw).
+> - `server_rust/src/midi/ramp.rs`: `RampKey`/`RampKind`, `ParamScale` + `classify_control_scale`/`classify_fx_scale` (toggles nunca rampeiam), curva raw↔dB idêntica à de `globals.js`, `plan_ramp_steps` puro (faders com piso de `-55 dB` ao sair de `-∞`, décimos de dB, dB inteiros e parâmetros sem unidade) e `RampManager` (`plan`/`is_active`/`note_step`/`on_physical_midi_in`/`finish`) com token monotônico, histórico dos passos enviados e cancelamento conservador (2 leituras divergentes seguidas, tolerância ±1.5 raw).
 > - `state.rs`: `get_control_value` (inputs/ST IN, mixes, buses, master, AUX level, att, pan, EQ, Comp, Gate) e `get_fx_param_value` (com fallback do mix no param 48).
 > - `socket_handlers.rs`: helpers `execute_control_command`/`execute_pan_command`/`execute_fx_param_command` com leading edge síncrono + task tokio para os passos restantes (`midi_ramp_step_interval_ms`); listener `controlBatch` com dedupe por `(kind, type, ch)` / `(kind, slot, param)` e ACK sempre (inclusive vazio); `requestConnect` com `skipSync`.
-> - `midi_receiver.rs`: cada `ControlChange` não discreto alimenta `RampManager::on_physical_midi_in` (eco da própria rampa é consumido, toque humano cancela).
+> - `midi_receiver.rs`: cada `ControlChange` não discreto alimenta `RampManager::on_physical_midi_in` (valor que casa com um passo enviado é eco e zera divergências; toque humano só cancela após 2 leituras divergentes seguidas).
 > - `main.rs`: cria o `RampManager` compartilhando o `Arc<RwLock<ControlTuningConfig>>` do hot-reload e o injeta em `register_handlers` + `start_rx_loop`.
 > - Testes novos: 8 em `ramp.rs` + 2 em `state.rs`. `cargo check` limpo e `cargo test` com **68/68 passando**.
 
@@ -292,20 +292,21 @@ Regras de planejamento de trajetória `plan_ramp_steps(param_spec, current: f64,
      - `+12.0 dB` → **5 pacotes MIDI** (travado em `max_steps = 5`)
 
 #### 2.3 Execução da Rampa, Broadcast Web e Cancelamento Seguro (`RampManager`)
-- Estado por `RampKey` dentro de `RampManager`:
+- Estado por `RampKey` dentro de `RampManager` (um único mutex):
   - `token: u64` (monotônico global)
-  - `expected_values: VecDeque<(f64, Instant)>` (janela de ~400 ms para distinguir eco MIDI da própria rampa de toque humano na mesa)
+  - `sent: Vec<f64>` (passos já enviados nesta rampa; um eco da mesa casa com qualquer um)
+  - `divergent: u32` (leituras divergentes seguidas; zera a cada eco reconhecido)
 - **Fluxo ao receber um comando contínuo (`submit_command`):**
   1. Cancela qualquer rampa ativa para `RampKey` gerando novo `token`.
   2. Calcula `steps = plan_ramp_steps(...)`.
   3. **Passo 1 (`steps[0]`) é aplicado imediatamente** de forma síncrona antes de responder o ACK:
-     - Atualiza `GlobalState`, registra em `expected_values`, emite `"update"` (ou `"panUpdate"` / `"fxParamUpdate"`) e enfileira o SysEx no `MidiScheduler` (`priority = 0`).
+     - Atualiza `GlobalState`, registra o passo em `sent`, emite `"update"` (ou `"panUpdate"` / `"fxParamUpdate"`) e enfileira o SysEx no `MidiScheduler` (`priority = 0`).
   4. Se `steps.len() > 1`, spawna uma task Tokio leve que aguarda `cfg.midi_ramp_step_interval_ms` (`60 ms`) entre cada passo restante (`steps[1..]`):
      - Antes de emitir cada passo, checa se `token` ainda é o ativo em `RampManager` — se mudou (novo comando web ou toque físico na mesa), **aborta silenciosamente sem emitir mais nada**.
-     - Em cada passo, revalida o estado, grava em `expected_values`, aplica em `GlobalState`, emite atualização WebSocket para os clientes (incluindo o remetente — atenção especial no frontend ao `_nudgeBlockUntil` / interação ativa do usuário) e enfileira na `MidiScheduler` (`q0`).
+     - Em cada passo, revalida o estado, grava em `sent`, aplica em `GlobalState`, emite atualização WebSocket para os clientes (incluindo o remetente — atenção especial no frontend ao `_nudgeBlockUntil` / interação ativa do usuário) e enfileira na `MidiScheduler` (`q0`).
 - **Cancelamento por MIDI físico (`server_rust/src/midi_receiver.rs`):**
   - Ao receber `ParsedMidi::ControlChange { msg_type, channel, value }` (normalizando o `RampKey`), chamar `ramp_manager.on_physical_midi_in(&key, value)`.
-  - Dentro do `RampManager`: limpar entradas expiradas (`> 500 ms`) em `expected_values`. Se existir um valor esperado dentro da tolerância (ex.: `(expected - value).abs() <= 1.5`), remove aquele item e **NÃO cancela** (era eco da própria mesa). Caso contrário (valor diferente), remove a entrada ativa / incrementa `token`, **cancelando a rampa imediatamente** porque o operador humano mexeu na mesa física!
+  - Dentro do `RampManager`: se o valor casar com algum passo de `sent` dentro da tolerância (`(sent - value).abs() <= 1.5`), zera `divergent` e **NÃO cancela** (era eco da própria mesa). Caso contrário, incrementa `divergent`; só remove a entrada ativa e **cancela** quando `divergent >= 2` (duas leituras divergentes seguidas), para não matar a rampa por ruído de fader. Um eco entre as leituras zera o contador.
 
 #### 2.4 Protocolo `controlBatch` + `controlBatchAck` (`server_rust/src/socket_handlers.rs`)
 - Refatorar a lógica interna dos handlers existentes de `"control"` (`216-301`), `"setPan"` (`498-553`) e `"changeFxParam"` (`2596-2628`) para helpers internos reutilizáveis (`execute_control_item`, `execute_pan_item`, `execute_fx_param_item`), agora passando pelo `RampManager`.
@@ -660,7 +661,7 @@ Para **cada um** dos controladores abaixo (que possuem timers próprios fora do 
 4. **Visibilidade em segundo plano (`app.js`):**
    - `public_new/app.js:38-46` e `public/app.js:15-24` desconectam o socket no `visibilitychange` → `'hidden'`. Não disparar banner `"RECONECTANDO..."` nesse caso (`document.visibilityState !== 'visible'`).
 5. **Eco MIDI físico da 01V96 durante a rampa:**
-   - Nem todo parâmetro é ecoado identicamente ou no mesmo milissegundo, e alguns drivers retornam o valor recém-escrito em poucos ms. O buffer `expected_values` com tolerância de tempo (`~500 ms`) impede que a rampa cancele a si própria no `midi_receiver.rs`, ao mesmo tempo que cancela instantaneamente se o valor vindo da mesa divergir do esperado pela rampa.
+   - Nem todo parâmetro é ecoado identicamente ou no mesmo milissegundo, e alguns drivers retornam o valor recém-escrito em poucos ms. O histórico `sent` (sem expiração por tempo: é limpo ao planejar/encerrar) impede que a rampa cancele a si própria no `midi_receiver.rs`, ao mesmo tempo que cancela após 2 leituras divergentes seguidas se o operador mexer na mesa.
    - Além disso, `RampManager` precisa passar tanto no `socket_handlers` quanto no `midi_receiver.rs` — lembrar de conectar o `Arc<RampManager>` na chamada de `midi_receiver::start_rx_loop(...)` e `socket_handlers::register_handlers(...)` em `main.rs`!
 6. **Não disparar `kInputFader/kFader` se canal travado (`ChannelLock`) ou em `musicianMode`:**
    - Manter todas as validações existentes de `isLocked` e `musicianMode` / `technicianMixMode` nos handlers atuais; o `ControlOutbox` respeita os payloads já validados pela UI e não contorna locks existentes.
@@ -695,8 +696,10 @@ Todos os testes abaixo devem ser criados e executados após a implementação. O
    - `test_ramp_only_on_smooth_when_always_is_false`: com `midi_ramp_always = false`, salto de `+8 dB` com `smooth=false` → 1 passo; com `smooth=true` → multi-passo.
    - `test_cancellation_on_new_command_and_physical_midi`:
      - Novo comando na mesma `RampKey` invalida o `token` anterior.
-     - Eco esperado em `expected_values` NÃO cancela a rampa.
-     - Valor físico diferente vindo do `midi_receiver` cancela imediatamente a rampa.
+     - Eco esperado (casa com `sent`) NÃO cancela a rampa.
+     - Uma leitura física divergente NÃO cancela; a segunda seguida cancela.
+     - Um eco entre duas leituras divergentes zera o contador.
+   - `test_max_steps_below_two_never_panics_and_is_single_packet`: `max_steps = 1` não panica em `clamp(2, 1)` e vira 1 pacote.
 3. **Testes em `server_rust/src/state.rs` (`#[cfg(test)]`):**
    - `test_get_control_value_consistency`: para todos os grupos (Input `0..31`, ST IN `60..67`, Mix `0..7` e `36..43`, Bus `0..7` e `44..51`, Master `0`/`52`, AUX, EQ, Comp, Gate, Att, Pan), `apply_midi` seguido de `get_control_value` retorna exatamente o valor armazenado.
 

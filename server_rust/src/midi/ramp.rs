@@ -8,28 +8,28 @@
 //! - Saída de `-∞` (raw 0) começa em `-55 dB` para não desperdiçar passos na
 //!   faixa muda.
 //! - Cada comando novo na mesma `RampKey` gera um `token` novo e invalida o
-//!   anterior; um toque físico na mesa (valor fora do eco esperado) cancela a
-//!   rampa imediatamente.
+//!   anterior; um toque físico na mesa (leituras divergentes do eco esperado)
+//!   cancela a rampa após confirmações seguidas, nunca com uma única leitura.
 //!
 //! O módulo é puro/testável: `plan_ramp_steps` não conhece I/O, estado nem
 //! scheduler. A aplicação dos passos (estado + WebSocket + MidiScheduler) fica
 //! nos handlers de `socket_handlers.rs`.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 use tokio::sync::{Mutex, RwLock};
 use tracing::info;
 
 use crate::control_config::ControlTuningConfig;
 
-/// Janela em que um eco MIDI da própria rampa é considerado "esperado".
-pub const ECHO_WINDOW: Duration = Duration::from_millis(500);
-
 /// Tolerância (em unidades raw) para reconhecer o eco da própria rampa.
 pub const ECHO_TOLERANCE: f64 = 1.5;
+
+/// Leituras divergentes seguidas antes de assumir toque humano e cancelar.
+/// Uma única leitura estranha (eco impreciso, fader ruidoso) não mata a rampa.
+pub const CANCEL_CONFIRMATIONS: u32 = 2;
 
 /// Curva oficial da 01V96 (mesma de `public_new/modules/core/globals.js`).
 const FADER_CURVE: [(f64, f64); 12] = [
@@ -79,7 +79,9 @@ impl RampKey {
         Self {
             kind: RampKind::Pan,
             param_type: "kPan".to_string(),
-            channel,
+            // Mesma normalização do caminho `control`, para a chave não
+            // divergir entre `setPan` e um `control` com type "kPan".
+            channel: normalize_channel("kPan", channel),
         }
     }
 
@@ -222,30 +224,20 @@ fn classify_gate(msg_type: &str) -> ParamScale {
     }
 }
 
-/// Normaliza o canal para a chave da rampa, espelhando `apply_midi`.
+/// Normaliza o canal para a chave da rampa, usando o mesmo mapa do estado.
+///
+/// Master (52) é preservado: mapeá-lo para 0 colidiria com o canal de entrada 1.
 pub fn normalize_channel(msg_type: &str, channel: usize) -> usize {
+    use crate::midi::channel::{aux_local, bus_local, input_local};
+
     if msg_type.starts_with("kInput") || msg_type == "kPan" {
-        if (60..=67).contains(&channel) {
-            return 32 + (channel - 60);
-        }
-        if channel == 52 {
-            return 0;
-        }
-        return channel;
+        return input_local(channel);
     }
     if msg_type.starts_with("kAUX") {
-        return if (36..=43).contains(&channel) {
-            channel - 36
-        } else {
-            channel
-        };
+        return aux_local(channel);
     }
     if msg_type.starts_with("kBus") {
-        return if (44..=51).contains(&channel) {
-            channel - 44
-        } else {
-            channel
-        };
+        return bus_local(channel);
     }
     if msg_type.starts_with("kStereo") {
         return 0;
@@ -303,7 +295,9 @@ pub fn plan_ramp_steps(
     {
         return vec![target];
     }
-    if (target - current).abs() < 0.5 {
+    if (target - current).abs() < 0.5 || cfg.midi_ramp_max_steps < 2 {
+        // `max_steps < 2` significa "sem rampa": nunca montar uma trajetória
+        // de 2+ passos (e evita o panic de `clamp(2, max)` com max < 2).
         return vec![target];
     }
 
@@ -341,20 +335,10 @@ fn plan_fader(current: f64, target: f64, cfg: &ControlTuningConfig) -> Vec<f64> 
         return vec![target];
     }
 
-    let steps = ((delta_db.abs() / cfg.midi_ramp_step_db).round() as usize)
-        .clamp(2, cfg.midi_ramp_max_steps);
-
-    let mut out = Vec::with_capacity(steps);
-    for i in 1..=steps {
-        let raw = if i == steps {
-            target
-        } else {
-            db_to_raw(start_db + delta_db * i as f64 / steps as f64)
-        };
-        push_monotonic(&mut out, raw);
-    }
-    ensure_target(&mut out, target);
-    out
+    let steps = step_count(delta_db, cfg.midi_ramp_step_db, cfg);
+    build_steps(steps, target, |i| {
+        db_to_raw(start_db + delta_db * i as f64 / steps as f64)
+    })
 }
 
 fn plan_linear_db(
@@ -375,20 +359,10 @@ fn plan_linear_db(
         return vec![target];
     }
 
-    let steps = ((delta_db.abs() / cfg.midi_ramp_step_db).round() as usize)
-        .clamp(2, cfg.midi_ramp_max_steps);
-
-    let mut out = Vec::with_capacity(steps);
-    for i in 1..=steps {
-        let raw = if i == steps {
-            target
-        } else {
-            ((current_db + delta_db * i as f64 / steps as f64) * units_per_db).round()
-        };
-        push_monotonic(&mut out, raw);
-    }
-    ensure_target(&mut out, target);
-    out
+    let steps = step_count(delta_db, cfg.midi_ramp_step_db, cfg);
+    build_steps(steps, target, |i| {
+        ((current_db + delta_db * i as f64 / steps as f64) * units_per_db).round()
+    })
 }
 
 fn plan_unitless(
@@ -403,15 +377,26 @@ fn plan_unitless(
         return vec![target];
     }
 
-    let steps = ((diff.abs() / step_unit).round() as usize).clamp(2, cfg.midi_ramp_max_steps);
+    let steps = step_count(diff, step_unit, cfg);
+    build_steps(steps, target, |i| {
+        (current + diff * i as f64 / steps as f64).round()
+    })
+}
 
+/// Quantidade de passos para percorrer `delta` com `unit` por passo.
+///
+/// Sempre `>= 2` (quem chamou já garantiu `max_steps >= 2`) e no máximo
+/// `midi_ramp_max_steps`.
+fn step_count(delta: f64, unit: f64, cfg: &ControlTuningConfig) -> usize {
+    ((delta.abs() / unit).round() as usize).clamp(2, cfg.midi_ramp_max_steps)
+}
+
+/// Monta a trajetória: interpola os passos intermediários, garante monotonia
+/// e termina exatamente no alvo.
+fn build_steps(steps: usize, target: f64, mut value_at: impl FnMut(usize) -> f64) -> Vec<f64> {
     let mut out = Vec::with_capacity(steps);
     for i in 1..=steps {
-        let raw = if i == steps {
-            target
-        } else {
-            (current + diff * i as f64 / steps as f64).round()
-        };
+        let raw = if i == steps { target } else { value_at(i) };
         push_monotonic(&mut out, raw);
     }
     ensure_target(&mut out, target);
@@ -437,12 +422,24 @@ fn ensure_target(out: &mut Vec<f64>, target: f64) {
     out.push(target);
 }
 
-/// Gerencia tokens de cancelamento e a janela de ecos esperados.
+/// Estado de uma rampa ativa em uma chave.
+struct ActiveRamp {
+    token: u64,
+    /// Valores já enviados nesta rampa. Um eco da mesa casa com qualquer um
+    /// deles (o eco pode chegar atrasado em relação ao último passo).
+    sent: Vec<f64>,
+    /// Leituras seguidas divergentes do eco (toque físico provável).
+    divergent: u32,
+}
+
+/// Gerencia tokens de cancelamento e o reconhecimento de ecos da rampa.
+///
+/// Tudo vive num único mutex: o token e o histórico de ecos são atualizados
+/// juntos, sem corrida entre locks.
 pub struct RampManager {
     config: Arc<RwLock<ControlTuningConfig>>,
     next_token: AtomicU64,
-    active: Mutex<HashMap<RampKey, u64>>,
-    expected: Mutex<HashMap<RampKey, VecDeque<(f64, Instant)>>>,
+    active: Mutex<HashMap<RampKey, ActiveRamp>>,
 }
 
 impl RampManager {
@@ -451,7 +448,6 @@ impl RampManager {
             config,
             next_token: AtomicU64::new(1),
             active: Mutex::new(HashMap::new()),
-            expected: Mutex::new(HashMap::new()),
         }
     }
 
@@ -474,90 +470,67 @@ impl RampManager {
 
         let mut active = self.active.lock().await;
         if steps.len() > 1 {
-            active.insert(key.clone(), token);
+            active.insert(
+                key.clone(),
+                ActiveRamp {
+                    token,
+                    sent: vec![steps[0]],
+                    divergent: 0,
+                },
+            );
         } else {
             active.remove(key);
         }
-        drop(active);
-
-        // Nova trajetória: descarta ecos pendentes da rampa anterior.
-        self.expected.lock().await.remove(key);
-
         (token, steps)
     }
 
     pub async fn is_active(&self, key: &RampKey, token: u64) -> bool {
-        self.active.lock().await.get(key).copied() == Some(token)
+        self.active.lock().await.get(key).map(|r| r.token) == Some(token)
     }
 
     /// Registra um passo enviado para reconhecer o eco da própria rampa.
     pub async fn note_step(&self, key: &RampKey, value: f64) {
-        let mut expected = self.expected.lock().await;
-        let queue = expected.entry(key.clone()).or_default();
-        let now = Instant::now();
-        while let Some((_, sent_at)) = queue.front() {
-            if now.duration_since(*sent_at) > ECHO_WINDOW {
-                queue.pop_front();
-            } else {
-                break;
-            }
+        if let Some(ramp) = self.active.lock().await.get_mut(key) {
+            ramp.sent.push(value);
         }
-        queue.push_back((value, now));
     }
 
     /// Chamado pelo `midi_receiver` para cada parâmetro contínuo vindo da mesa.
     ///
     /// Retorna `true` quando a rampa foi **cancelada** (toque físico humano).
-    /// Se o valor casa com um passo esperado dentro da janela de eco, apenas
-    /// consome o eco e mantém a rampa viva.
+    /// Um valor que casa com qualquer passo já enviado é tratado como eco e
+    /// zera as divergências. Só cancela após `CANCEL_CONFIRMATIONS` leituras
+    /// divergentes seguidas, para não matar a rampa por ruído do fader.
     pub async fn on_physical_midi_in(&self, key: &RampKey, value: f64) -> bool {
-        let is_echo = {
-            let mut expected = self.expected.lock().await;
-            let now = Instant::now();
-            let mut matched = false;
-            if let Some(queue) = expected.get_mut(key) {
-                while let Some((_, sent_at)) = queue.front() {
-                    if now.duration_since(*sent_at) > ECHO_WINDOW {
-                        queue.pop_front();
-                    } else {
-                        break;
-                    }
-                }
-                if let Some(pos) = queue
-                    .iter()
-                    .position(|(expected_value, _)| (expected_value - value).abs() <= ECHO_TOLERANCE)
-                {
-                    queue.remove(pos);
-                    matched = true;
-                }
-            }
-            matched
+        let mut active = self.active.lock().await;
+        let Some(ramp) = active.get_mut(key) else {
+            return false;
         };
 
-        if is_echo {
+        if ramp.sent.iter().any(|v| (v - value).abs() <= ECHO_TOLERANCE) {
+            ramp.divergent = 0;
             return false;
         }
 
-        let mut active = self.active.lock().await;
-        if active.remove(key).is_some() {
-            info!(
-                "🛑 [RAMP] Cancelada por toque físico na mesa: {:?} (novo valor {})",
-                key, value
-            );
-            true
-        } else {
-            false
+        ramp.divergent += 1;
+        if ramp.divergent < CANCEL_CONFIRMATIONS {
+            return false;
         }
+
+        active.remove(key);
+        info!(
+            "🛑 [RAMP] Cancelada por toque físico na mesa: {:?} (novo valor {})",
+            key, value
+        );
+        true
     }
 
     /// Encerra a rampa se o token ainda for o dono da chave.
     pub async fn finish(&self, key: &RampKey, token: u64) {
         let mut active = self.active.lock().await;
-        if active.get(key).copied() == Some(token) {
+        if active.get(key).map(|r| r.token) == Some(token) {
             active.remove(key);
         }
-        drop(active);
-        self.expected.lock().await.remove(key);
     }
 }
 
@@ -736,14 +709,40 @@ mod tests {
         assert!(!manager.on_physical_midi_in(&key, step).await);
         assert!(manager.is_active(&key, token_b).await);
 
-        // Valor físico divergente cancela imediatamente.
+        // Uma única leitura divergente NÃO cancela (protege contra ruído).
         manager.note_step(&key, 803.0).await;
+        assert!(!manager.on_physical_midi_in(&key, 300.0).await);
+        assert!(manager.is_active(&key, token_b).await);
+
+        // A segunda leitura divergente seguida confirma o toque físico.
         assert!(manager.on_physical_midi_in(&key, 300.0).await);
         assert!(!manager.is_active(&key, token_b).await);
+
+        // Um eco entre as divergências zera o contador.
+        let (token_c, _) = manager
+            .plan(&key, 723.0, 823.0, ParamScale::FaderRaw, true)
+            .await;
+        manager.note_step(&key, 803.0).await;
+        assert!(!manager.on_physical_midi_in(&key, 300.0).await);
+        assert!(!manager.on_physical_midi_in(&key, 803.0).await);
+        assert!(!manager.on_physical_midi_in(&key, 300.0).await);
+        assert!(manager.is_active(&key, token_c).await);
 
         // Chave sem rampa ativa nunca "cancela".
         let idle = RampKey::control("kInputComp/kCompGain", 1);
         assert!(!manager.on_physical_midi_in(&idle, 42.0).await);
+    }
+
+    #[test]
+    fn test_max_steps_below_two_never_panics_and_is_single_packet() {
+        let mut cfg = cfg();
+        cfg.midi_ramp_max_steps = 1;
+        let target = db_to_raw(0.0);
+        // Não deve panicar (clamp(2, 1)) e deve virar 1 pacote.
+        let steps = plan_ramp_steps(ParamScale::FaderRaw, db_to_raw(-20.0), target, true, &cfg);
+        assert_eq!(steps, vec![target]);
+        let steps = plan_ramp_steps(ParamScale::TenthsDb, -300.0, -100.0, true, &cfg);
+        assert_eq!(steps, vec![-100.0]);
     }
 
     #[test]

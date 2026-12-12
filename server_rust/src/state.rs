@@ -2,6 +2,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use tokio::sync::mpsc;
 
+use crate::midi::channel::{aux_local, bus_local, input_local};
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EqBand {
     pub f: f64,
@@ -578,7 +580,7 @@ impl GlobalState {
                         }
                     }
                 } else if (60..=67).contains(&idx) {
-                    let local = 32 + (idx - 60);
+                    let local = input_local(idx);
                     if let Some(ch) = self.channels.get_mut(&local) {
                         ch.name = limited.to_string();
                         if ch.name_chars.len() < 4 {
@@ -589,13 +591,13 @@ impl GlobalState {
                         }
                     }
                 } else if (36..=43).contains(&idx) {
-                    let local = idx - 36;
+                    let local = aux_local(idx);
                     if let Some(m) = self.mixes.get_mut(&local) {
                         m.name = limited.to_string();
                         m.name_chars = chars;
                     }
                 } else if (44..=51).contains(&idx) {
-                    let local = idx - 44;
+                    let local = bus_local(idx);
                     if let Some(b) = self.buses.get_mut(&local) {
                         b.name = limited.to_string();
                         b.name_chars = chars;
@@ -635,11 +637,7 @@ impl GlobalState {
                 }
 
                 // --- Faders / On ---
-                let local_ch = if (60..=67).contains(channel) {
-                    32 + (channel - 60)
-                } else {
-                    *channel
-                };
+                let local_ch = input_local(*channel);
 
                 if mt == "kInputFader/kFader" {
                     if let Some(ch) = self.channels.get_mut(&local_ch) {
@@ -654,22 +652,22 @@ impl GlobalState {
                 } else if mt == "kStereoChannelOn/kChannelOn" {
                     self.master.on = cv;
                 } else if mt == "kAUXFader/kFader" {
-                    let local = if (36..=43).contains(channel) { *channel - 36 } else { *channel };
+                    let local = aux_local(*channel);
                     if let Some(mix) = self.mixes.get_mut(&local) {
                         mix.value = v;
                     }
                 } else if mt == "kAUXChannelOn/kChannelOn" {
-                    let local = if (36..=43).contains(channel) { *channel - 36 } else { *channel };
+                    let local = aux_local(*channel);
                     if let Some(mix) = self.mixes.get_mut(&local) {
                         mix.on = cv;
                     }
                 } else if mt == "kBusFader/kFader" {
-                    let local = if (44..=51).contains(channel) { *channel - 44 } else { *channel };
+                    let local = bus_local(*channel);
                     if let Some(bus) = self.buses.get_mut(&local) {
                         bus.value = v;
                     }
                 } else if mt == "kBusChannelOn/kChannelOn" {
-                    let local = if (44..=51).contains(channel) { *channel - 44 } else { *channel };
+                    let local = bus_local(*channel);
                     if let Some(bus) = self.buses.get_mut(&local) {
                         bus.on = cv;
                     }
@@ -720,22 +718,22 @@ impl GlobalState {
                         ch.insert.patch_in = v;
                     }
                 } else if mt == "kBusInsert/kInsertOn" {
-                    let local = if (44..=51).contains(channel) { *channel - 44 } else { *channel };
+                    let local = bus_local(*channel);
                     if let Some(bus) = self.buses.get_mut(&local) {
                         bus.insert.on = cv;
                     }
                 } else if mt == "kBusInsert/kInsertLocInsert" {
-                    let local = if (44..=51).contains(channel) { *channel - 44 } else { *channel };
+                    let local = bus_local(*channel);
                     if let Some(bus) = self.buses.get_mut(&local) {
                         bus.insert.position = v;
                     }
                 } else if mt == "kBusToStereo/kBusToStereoOn" {
-                    let local = if (44..=51).contains(channel) { *channel - 44 } else { *channel };
+                    let local = bus_local(*channel);
                     if let Some(bus) = self.buses.get_mut(&local) {
                         bus.stereo = cv;
                     }
                 } else if mt == "kBusInsertInput/kBusInsertIn" {
-                    let local = if (44..=51).contains(channel) { *channel - 44 } else { *channel };
+                    let local = bus_local(*channel);
                     if let Some(bus) = self.buses.get_mut(&local) {
                         bus.insert.patch_in = v;
                     }
@@ -891,7 +889,7 @@ impl GlobalState {
                     let target_ch_idx = if *channel <= 31 {
                         Some(*channel)
                     } else if (60..=67).contains(channel) {
-                        Some(32 + (channel - 60))
+                        Some(input_local(*channel))
                     } else if (32..=39).contains(channel) {
                         Some(*channel)
                     } else {
@@ -1128,7 +1126,7 @@ impl GlobalState {
             let ch_idx = if channel <= 31 {
                 Some(channel)
             } else if (60..=67).contains(&channel) {
-                Some(32 + (channel - 60))
+                Some(input_local(channel))
             } else if (32..=39).contains(&channel) {
                 Some(channel)
             } else {
@@ -1153,30 +1151,18 @@ impl GlobalState {
         }
 
         if mt == "kInputFader/kFader" {
-            let ch = if (60..=67).contains(&channel) {
-                32 + (channel - 60)
-            } else {
-                channel
-            };
+            let ch = input_local(channel);
             return self.channels.get(&ch).map(|c| c.value);
         }
         if mt == "kStereoFader/kFader" {
             return Some(self.master.value);
         }
         if mt == "kAUXFader/kFader" {
-            let local = if (36..=43).contains(&channel) {
-                channel - 36
-            } else {
-                channel
-            };
+            let local = aux_local(channel);
             return self.mixes.get(&local).map(|m| m.value);
         }
         if mt == "kBusFader/kFader" {
-            let local = if (44..=51).contains(&channel) {
-                channel - 44
-            } else {
-                channel
-            };
+            let local = bus_local(channel);
             return self.buses.get(&local).map(|b| b.value);
         }
 
@@ -1227,22 +1213,14 @@ impl GlobalState {
             if (60..=67).contains(&channel) {
                 return self
                     .channels
-                    .get(&(32 + (channel - 60)))
+                    .get(&input_local(channel))
                     .map(TargetRef::Channel);
             }
         } else if mt.starts_with("kAUX") {
-            let local = if (36..=43).contains(&channel) {
-                channel - 36
-            } else {
-                channel
-            };
+            let local = aux_local(channel);
             return self.mixes.get(&local).map(TargetRef::MixBus);
         } else if mt.starts_with("kBus") {
-            let local = if (44..=51).contains(&channel) {
-                channel - 44
-            } else {
-                channel
-            };
+            let local = bus_local(channel);
             return self.buses.get(&local).map(TargetRef::MixBus);
         } else if mt.starts_with("kStereo") {
             return Some(TargetRef::Master(&self.master));
@@ -1261,28 +1239,20 @@ impl GlobalState {
                     .get_mut(&channel)
                     .map(|c| c as &mut dyn ChannelLike);
             } else if (60..=67).contains(&channel) {
-                let local = 32 + (channel - 60);
+                let local = input_local(channel);
                 return self
                     .channels
                     .get_mut(&local)
                     .map(|c| c as &mut dyn ChannelLike);
             }
         } else if mt.starts_with("kAUX") {
-            let local = if (36..=43).contains(&channel) {
-                channel - 36
-            } else {
-                channel
-            };
+            let local = aux_local(channel);
             return self
                 .mixes
                 .get_mut(&local)
                 .map(|c| c as &mut dyn ChannelLike);
         } else if mt.starts_with("kBus") {
-            let local = if (44..=51).contains(&channel) {
-                channel - 44
-            } else {
-                channel
-            };
+            let local = bus_local(channel);
             return self
                 .buses
                 .get_mut(&local)
@@ -1302,7 +1272,7 @@ impl GlobalState {
                 ch.name = ch.name_chars.join("").trim().to_string();
             }
         } else if (60..=67).contains(&channel) {
-            let local = 32 + (channel - 60);
+            let local = input_local(channel);
             if let Some(ch) = self.channels.get_mut(&local) {
                 if ch.name_chars.len() < 4 {
                     ch.name_chars.resize(4, " ".to_string());
@@ -1313,7 +1283,7 @@ impl GlobalState {
                 }
             }
         } else if (36..=43).contains(&channel) {
-            let local = channel - 36;
+            let local = aux_local(channel);
             if let Some(m) = self.mixes.get_mut(&local)
                 && char_index < m.name_chars.len()
             {
@@ -1321,7 +1291,7 @@ impl GlobalState {
                 m.name = m.name_chars.join("").trim().to_string();
             }
         } else if (44..=51).contains(&channel) {
-            let local = channel - 44;
+            let local = bus_local(channel);
             if let Some(b) = self.buses.get_mut(&local)
                 && char_index < b.name_chars.len()
             {

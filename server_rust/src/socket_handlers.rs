@@ -26,6 +26,9 @@ pub struct ControlData {
 pub struct PanData {
     pub channel: serde_json::Value,
     pub value: f64,
+    /// Opcional: força rampa mesmo com `midi_ramp_always = false`.
+    #[serde(default)]
+    pub smooth: Option<bool>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Debug)]
@@ -261,9 +264,6 @@ pub fn register_handlers(
         socket.on(
             "controlBatch",
             move |socket: SocketRef, data: Data<serde_json::Value>| async move {
-                if !require_setup(&socket) {
-                    return;
-                }
                 let batch_id = data
                     .get("batchId")
                     .and_then(|v| v.as_str())
@@ -279,6 +279,24 @@ pub fn register_handlers(
                 let items = dedupe_batch_items(raw_items);
                 let accepted = items.len();
 
+                // ACK sempre, inclusive sem setup ou lote vazio, para o
+                // ControlOutbox (Fase 5) nunca ficar esperando resposta.
+                if !require_setup(&socket) {
+                    socket
+                        .emit(
+                            "controlBatchAck",
+                            &serde_json::json!({
+                                "batchId": batch_id,
+                                "ok": false,
+                                "accepted": 0,
+                                "applied": 0
+                            }),
+                        )
+                        .ok();
+                    return;
+                }
+
+                let mut applied = 0usize;
                 for item in &items {
                     let kind = item
                         .get("kind")
@@ -310,6 +328,7 @@ pub fn register_handlers(
                                 smooth,
                             )
                             .await;
+                            applied += 1;
                         }
                         "setPan" => {
                             let ch = parse_pan_channel(item.get("channel"));
@@ -323,6 +342,7 @@ pub fn register_handlers(
                                 smooth,
                             )
                             .await;
+                            applied += 1;
                         }
                         "changeFxParam" => {
                             let Some(slot) =
@@ -347,21 +367,26 @@ pub fn register_handlers(
                                     smooth,
                                 )
                                 .await;
+                                applied += 1;
                             }
                         }
                         _ => {}
                     }
                 }
 
-                // ACK explícito sempre, inclusive para lote vazio.
-                let _ = socket.emit(
-                    "controlBatchAck",
-                    &serde_json::json!({
-                        "batchId": batch_id,
-                        "ok": true,
-                        "accepted": accepted
-                    }),
-                );
+                // ACK explícito sempre, inclusive para lote vazio: `accepted`
+                // são os itens recebidos após dedupe; `applied`, os despachados.
+                socket
+                    .emit(
+                        "controlBatchAck",
+                        &serde_json::json!({
+                            "batchId": batch_id,
+                            "ok": true,
+                            "accepted": accepted,
+                            "applied": applied
+                        }),
+                    )
+                    .ok();
             },
         );
 
@@ -588,7 +613,7 @@ pub fn register_handlers(
                     &ramp_pan,
                     ch_num,
                     data.value,
-                    false,
+                    data.smooth.unwrap_or(false),
                 )
                 .await;
             },
@@ -3051,6 +3076,55 @@ async fn emit_control_update(io: &SocketIo, msg_type: &str, channel: usize, valu
     let _ = io.emit("update", &update).await;
 }
 
+/// Planeja um comando contínuo: sem valor atual conhecido, manda o alvo direto.
+async fn plan_command(
+    ramp: &Arc<RampManager>,
+    key: &RampKey,
+    current: Option<f64>,
+    target: f64,
+    scale: ParamScale,
+    smooth: bool,
+) -> (u64, Vec<f64>) {
+    match current {
+        Some(cur) => ramp.plan(key, cur, target, scale, smooth).await,
+        None => (0, vec![target]),
+    }
+}
+
+/// Agenda os passos 2..N de uma rampa já aplicada no passo 1.
+///
+/// Cada passo só sai se o token ainda for o dono da chave (novo comando ou
+/// toque físico cancelam). `apply` é a única parte específica do parâmetro.
+async fn run_ramp_steps<F, Fut>(
+    ramp: &Arc<RampManager>,
+    key: RampKey,
+    token: u64,
+    steps: Vec<f64>,
+    apply: F,
+) where
+    F: Fn(f64) -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = ()> + Send,
+{
+    if steps.len() <= 1 {
+        return;
+    }
+    let interval =
+        std::time::Duration::from_millis(ramp.tuning().await.midi_ramp_step_interval_ms);
+    let ramp_task = ramp.clone();
+    let key_task = key.clone();
+    tokio::spawn(async move {
+        for step in steps.into_iter().skip(1) {
+            tokio::time::sleep(interval).await;
+            if !ramp_task.is_active(&key_task, token).await {
+                return;
+            }
+            ramp_task.note_step(&key_task, step).await;
+            apply(step).await;
+        }
+        ramp_task.finish(&key_task, token).await;
+    });
+}
+
 async fn execute_control_command(
     state: &Arc<RwLock<GlobalState>>,
     scheduler: &Arc<MidiScheduler>,
@@ -3087,46 +3161,27 @@ async fn execute_control_command(
     let key = RampKey::control(msg_type, channel);
     let current = state.read().await.get_control_value(msg_type, channel);
     let scale = classify_control_scale(msg_type);
-
-    let (token, steps) = match current {
-        Some(cur) => ramp.plan(&key, cur, value, scale, smooth).await,
-        None => (0, vec![value]),
-    };
-    let multi_step = steps.len() > 1;
+    let (token, steps) = plan_command(ramp, &key, current, value, scale, smooth).await;
 
     // Passo 1 é aplicado imediatamente (leading edge).
-    if multi_step {
-        ramp.note_step(&key, steps[0]).await;
-    }
     apply_control_step(state, scheduler, msg_type, channel, steps[0]).await;
     emit_control_update(io, msg_type, channel, steps[0]).await;
 
-    if !multi_step {
-        return;
-    }
-
-    let tuning = ramp.tuning().await;
-    let interval = std::time::Duration::from_millis(tuning.midi_ramp_step_interval_ms);
     let state_task = state.clone();
     let scheduler_task = scheduler.clone();
     let io_task = io.clone();
-    let ramp_task = ramp.clone();
-    let key_task = key.clone();
     let msg_type_task = msg_type.to_string();
-
-    tokio::spawn(async move {
-        for step in steps.into_iter().skip(1) {
-            tokio::time::sleep(interval).await;
-            // Novo comando web ou toque físico na mesa cancelam a rampa.
-            if !ramp_task.is_active(&key_task, token).await {
-                return;
-            }
-            ramp_task.note_step(&key_task, step).await;
-            apply_control_step(&state_task, &scheduler_task, &msg_type_task, channel, step).await;
-            emit_control_update(&io_task, &msg_type_task, channel, step).await;
+    run_ramp_steps(ramp, key, token, steps, move |step| {
+        let state = state_task.clone();
+        let scheduler = scheduler_task.clone();
+        let io = io_task.clone();
+        let msg_type = msg_type_task.clone();
+        async move {
+            apply_control_step(&state, &scheduler, &msg_type, channel, step).await;
+            emit_control_update(&io, &msg_type, channel, step).await;
         }
-        ramp_task.finish(&key_task, token).await;
-    });
+    })
+    .await;
 }
 
 async fn apply_pan_step(
@@ -3173,52 +3228,26 @@ async fn execute_pan_command(
 ) {
     let key = RampKey::pan(ch_num);
     let current = state.read().await.get_control_value("kPan", ch_num);
-    let (token, steps) = match current {
-        Some(cur) => {
-            ramp.plan(
-                &key,
-                cur,
-                value,
-                ParamScale::Unitless {
-                    min_jump: 10.0,
-                    step_unit: 10.0,
-                },
-                smooth,
-            )
-            .await
-        }
-        None => (0, vec![value]),
+    let scale = ParamScale::Unitless {
+        min_jump: 10.0,
+        step_unit: 10.0,
     };
-    let multi_step = steps.len() > 1;
+    let (token, steps) = plan_command(ramp, &key, current, value, scale, smooth).await;
 
-    if multi_step {
-        ramp.note_step(&key, steps[0]).await;
-    }
     apply_pan_step(state, scheduler, io, ch_num, steps[0]).await;
 
-    if !multi_step {
-        return;
-    }
-
-    let tuning = ramp.tuning().await;
-    let interval = std::time::Duration::from_millis(tuning.midi_ramp_step_interval_ms);
     let state_task = state.clone();
     let scheduler_task = scheduler.clone();
     let io_task = io.clone();
-    let ramp_task = ramp.clone();
-    let key_task = key.clone();
-
-    tokio::spawn(async move {
-        for step in steps.into_iter().skip(1) {
-            tokio::time::sleep(interval).await;
-            if !ramp_task.is_active(&key_task, token).await {
-                return;
-            }
-            ramp_task.note_step(&key_task, step).await;
-            apply_pan_step(&state_task, &scheduler_task, &io_task, ch_num, step).await;
+    run_ramp_steps(ramp, key, token, steps, move |step| {
+        let state = state_task.clone();
+        let scheduler = scheduler_task.clone();
+        let io = io_task.clone();
+        async move {
+            apply_pan_step(&state, &scheduler, &io, ch_num, step).await;
         }
-        ramp_task.finish(&key_task, token).await;
-    });
+    })
+    .await;
 }
 
 async fn apply_fx_param_step(
@@ -3272,51 +3301,23 @@ async fn execute_fx_param_command(
 ) {
     let key = RampKey::fx_param(slot, param);
     let current = state.read().await.get_fx_param_value(slot, param);
-    let (token, steps) = match current {
-        Some(cur) => {
-            ramp.plan(&key, cur, value, classify_fx_scale(param), smooth)
-                .await
-        }
-        None => (0, vec![value]),
-    };
-    let multi_step = steps.len() > 1;
+    let (token, steps) =
+        plan_command(ramp, &key, current, value, classify_fx_scale(param), smooth).await;
 
-    if multi_step {
-        ramp.note_step(&key, steps[0]).await;
-    }
     apply_fx_param_step(state, scheduler, io, slot, param, steps[0]).await;
 
-    if !multi_step {
-        return;
-    }
-
-    let tuning = ramp.tuning().await;
-    let interval = std::time::Duration::from_millis(tuning.midi_ramp_step_interval_ms);
     let state_task = state.clone();
     let scheduler_task = scheduler.clone();
     let io_task = io.clone();
-    let ramp_task = ramp.clone();
-    let key_task = key.clone();
-
-    tokio::spawn(async move {
-        for step in steps.into_iter().skip(1) {
-            tokio::time::sleep(interval).await;
-            if !ramp_task.is_active(&key_task, token).await {
-                return;
-            }
-            ramp_task.note_step(&key_task, step).await;
-            apply_fx_param_step(
-                &state_task,
-                &scheduler_task,
-                &io_task,
-                slot,
-                param,
-                step,
-            )
-            .await;
+    run_ramp_steps(ramp, key, token, steps, move |step| {
+        let state = state_task.clone();
+        let scheduler = scheduler_task.clone();
+        let io = io_task.clone();
+        async move {
+            apply_fx_param_step(&state, &scheduler, &io, slot, param, step).await;
         }
-        ramp_task.finish(&key_task, token).await;
-    });
+    })
+    .await;
 }
 
 // ===========================================================================
