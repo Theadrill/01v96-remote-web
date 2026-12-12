@@ -749,12 +749,37 @@ socket.on('sync', (s) => {
     // O Node.js antigo usava chaves numéricas. Esta função normaliza o acesso para ambos.
     const getCh = (obj, i) => obj[i] !== undefined ? obj[i] : obj[String(i)];
 
+    // Fase 6: snapshot estrutural ANTES de aplicar o estado do servidor.
+    // Se a UI nunca foi renderizada ou o pareamento mudou, reconstruímos o
+    // DOM no fim do handler; senão reconciliamos no lugar (sem destruir
+    // strips que estejam debaixo do dedo do usuário).
+    const __ob = window.ControlOutbox || null;
+    const __pend = (type, ch) => !!(__ob && typeof __ob.isControlPending === 'function' && __ob.isControlPending(type, ch));
+    const __pendAny = (type, chs) => chs.some((c) => __pend(type, c));
+    const __panPend = (chs) => !!(__ob && typeof __ob.isPanPending === 'function' && chs.some((c) => __ob.isPanPending(c)));
+    const buildPairedSignature = () => {
+        let sig = '';
+        for (let i = 0; i < 32; i++) sig += (channelStates[i] && channelStates[i].paired) ? '1' : '0';
+        sig += '|';
+        for (let i = 0; i < 8; i++) sig += (mixesState[i] && mixesState[i].paired) ? '1' : '0';
+        sig += '|';
+        for (let i = 0; i < 8; i++) sig += (busesState[i] && busesState[i].paired) ? '1' : '0';
+        return sig;
+    };
+    const prevPairedSignature = buildPairedSignature();
+    const fadersEl = document.getElementById('faders-container');
+    const hadRenderedUI = Boolean(fadersEl && fadersEl.children && fadersEl.children.length > 0);
+
     if (s.channels) {
         for (let i = 0; i < 40; i++) {
             const ch = getCh(s.channels, i);
             if (ch) {
                 const prevAuxVal = channelStates[i][`aux${activeMix}`];
                 const prevAuxOn = channelStates[i][`aux${activeMix}On`];
+                const prevFaderVal = channelStates[i].value;
+                const prevOnVal = channelStates[i].on;
+                const prevSoloVal = channelStates[i].solo;
+                const prevPanVal = channelStates[i].pan;
                 Object.assign(channelStates[i], ch);
 
                 let v = ch.value;
@@ -775,7 +800,23 @@ socket.on('sync', (s) => {
                     if (o === undefined || o === null) o = false;
                 }
 
-                const soloBool = !!ch.solo;
+                // Fase 6: valor local ainda pendente no ControlOutbox vence o
+                // dado pré-engasgo do sync (estado local E fader visual).
+                const stGlobalCh = i >= 32 ? 60 + (i - 32) : i;
+                if (__pend('kInputFader/kFader', i)) { channelStates[i].value = prevFaderVal; v = prevFaderVal; }
+                if (__pend('kInputChannelOn/kChannelOn', i)) { channelStates[i].on = prevOnVal; o = prevOnVal; }
+                if (__pend('kSetupSoloChOn/kSoloChOn', i)) { channelStates[i].solo = prevSoloVal; }
+                if (__pend(`kInputAUX/kAUX${activeMix}Level`, i)) {
+                    channelStates[i][`aux${activeMix}`] = prevAuxVal;
+                    if (musicianMode || technicianMixMode) v = prevAuxVal;
+                }
+                if (__pend(`kInputAUX/kAUX${activeMix}On`, i)) {
+                    channelStates[i][`aux${activeMix}On`] = prevAuxOn;
+                    if (musicianMode || technicianMixMode) o = prevAuxOn;
+                }
+                if (__panPend([i, stGlobalCh])) { channelStates[i].pan = prevPanVal; }
+
+                const soloBool = !!channelStates[i].solo;
                 const onBool = !!o;
 
                 const globalId = (i >= 32) ? (60 + (i - 32) * 2) : i;
@@ -800,8 +841,15 @@ socket.on('sync', (s) => {
         for (let i = 0; i < 8; i++) {
             const mix = getCh(s.mixes, i);
             if (mix) {
+                const prevMixVal = mixesState[i].value;
+                const prevMixOn = mixesState[i].on;
+                const prevMixSolo = mixesState[i].solo;
                 Object.assign(mixesState[i], mix);
-                updateUI(`m${i}`, mix.value, !!mix.on);
+                // Fase 6: pendências locais vencem o sync.
+                if (__pend('kAUXFader/kFader', i)) mixesState[i].value = prevMixVal;
+                if (__pend('kAUXChannelOn/kChannelOn', i)) mixesState[i].on = prevMixOn;
+                if (__pend('kSetupSoloChOn/kSoloChOn', 40 + i)) mixesState[i].solo = prevMixSolo;
+                updateUI(`m${i}`, mixesState[i].value, !!mixesState[i].on);
             }
         }
     }
@@ -809,16 +857,31 @@ socket.on('sync', (s) => {
         for (let i = 0; i < 8; i++) {
             const bus = getCh(s.buses, i);
             if (bus) {
+                const prevBusVal = busesState[i].value;
+                const prevBusOn = busesState[i].on;
+                const prevBusSolo = busesState[i].solo;
                 Object.assign(busesState[i], bus);
-                updateUI(`b${i}`, bus.value, !!bus.on);
+                // Fase 6: pendências locais vencem o sync.
+                if (__pend('kBusFader/kFader', i)) busesState[i].value = prevBusVal;
+                if (__pend('kBusChannelOn/kChannelOn', i)) busesState[i].on = prevBusOn;
+                if (__pend('kSetupSoloChOn/kSoloChOn', 48 + i)) busesState[i].solo = prevBusSolo;
+                updateUI(`b${i}`, busesState[i].value, !!busesState[i].on);
             }
         }
     }
     if (s.master) {
+        const prevMasterVal = masterState.value;
+        const prevMasterOn = masterState.on;
+        const prevMasterPan = masterState.pan;
         Object.assign(masterState, s.master);
-        updateUI('master', s.master.value, !!s.master.on, undefined);
-        if (layoutMode === 'desktop' && typeof window.updatePanIndicator === 'function' && s.master.pan !== undefined) {
-            window.updatePanIndicator('master', s.master.pan);
+        // Fase 6: pendências locais vencem o sync (canal do master varia
+        // entre 52 e 0 conforme o emissor — checa as duas formas).
+        if (__pendAny('kStereoFader/kFader', [52, 0])) masterState.value = prevMasterVal;
+        if (__pendAny('kStereoChannelOn/kChannelOn', [52, 0])) masterState.on = prevMasterOn;
+        if (__panPend([52, 'master'])) masterState.pan = prevMasterPan;
+        updateUI('master', masterState.value, !!masterState.on, undefined);
+        if (layoutMode === 'desktop' && typeof window.updatePanIndicator === 'function' && masterState.pan !== undefined) {
+            window.updatePanIndicator('master', masterState.pan);
         }
     }
 
@@ -840,7 +903,8 @@ socket.on('sync', (s) => {
 
             // Canais 0-31 mantêm o ID. ST IN (32-39) mapeiam para 60-67.
             const globalId = (i >= 32) ? (60 + (i - 32)) : i;
-            window.updatePanIndicator(globalId, ch.pan);
+            // Fase 6: pan pendente local vence o indicador vindo do sync.
+            window.updatePanIndicator(globalId, __panPend([i, globalId]) ? channelStates[i].pan : ch.pan);
         }
     }
 
@@ -850,12 +914,23 @@ socket.on('sync', (s) => {
         if (typeof updateSceneDisplay === 'function') updateSceneDisplay();
     }
 
-    if (typeof initUI === 'function') {
-        console.log("♻️ [SOCKET] Re-inicializando UI após Sync Completo");
+    // Fase 6: reconstruir o DOM só na primeira carga ou se o pareamento
+    // mudou; caso contrário os updateUI acima já reconciliaram no lugar
+    // (preservando strips debaixo do dedo e nomes já resolvidos no DOM).
+    const nextPairedSignature = buildPairedSignature();
+    const needsStructuralRebuild = !hadRenderedUI || (prevPairedSignature !== nextPairedSignature);
+
+    if (needsStructuralRebuild && typeof initUI === 'function') {
+        console.log("♻️ [SOCKET] Reconstruindo UI após Sync (primeira carga ou mudança de Pair)");
 
         initUI();
         // 🔑 NÃO chamamos requestGlobalNames() aqui — os globals já estão em memória
         // (foram carregados no connect). Recarregar a cada sync causava o flash de nomes.
+    } else {
+        console.log("✅ [SOCKET] Sync reconciliado no lugar (sem destruir DOM)");
+        if (typeof checkMasterSoloIndicator === 'function') checkMasterSoloIndicator();
+        if (typeof window.updateDesktopPatchBadges === 'function') window.updateDesktopPatchBadges();
+        if (typeof window.updateLockedChannelsUI === 'function') window.updateLockedChannelsUI();
     }
 
     if (window.PatchRegistry && typeof window.PatchRegistry.syncFromGlobalState === 'function') window.PatchRegistry.syncFromGlobalState();
@@ -1061,7 +1136,9 @@ socket.on('portsList', (data) => {
     if (soutEl) soutEl.innerHTML = data.available.outputs.map(p => `<option value="${p.id}" ${data.savedConfig.outIdx == p.id ? 'selected' : ''}>OUT: ${p.name}</option>`).join('');
 
     if (data.savedConfig && data.savedConfig.inIdx !== null && data.savedConfig.outIdx !== null) {
-        conn();
+        // Fase 6: mesa já conectada no servidor — nada de reconectar nem
+        // disparar um segundo sync redundante a cada reconnect de cliente.
+        if (data.midiConnected !== true) conn();
     } else {
         document.getElementById('configModal').style.display = 'flex';
     }

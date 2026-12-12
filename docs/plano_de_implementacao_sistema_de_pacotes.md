@@ -22,7 +22,7 @@
 
 ## 📊 Status de Execução do Plano
 
-> **Para os próximos modelos:** Atualize este checklist conforme concluir cada fase. As **Fases 1, 2, 3, 4 e 5** já foram implementadas e validadas com testes unitários e commitadas localmente — **NÃO as refaça**; avance diretamente para a próxima fase pendente conforme instrução do usuário (a ordem pendente é **6**).
+> **Para os próximos modelos:** Atualize este checklist conforme concluir cada fase. As **Fases 1–6** já foram implementadas, validadas com testes unitários e commitadas localmente — **NÃO as refaça**; resta apenas a validação integrada final (§6.3) e o uso ao vivo. Pós-Fase 5, por decisão do usuário após testes ao vivo: arrasto online = só coalescing (sem rampa); rampa só no dreno offline/pedido explícito, com `midi_ramp_step_interval_ms=60` e `midi_ramp_always=false` no `config.json`.
 
 - [x] **Fase 1 — CONCLUÍDA** — Configuração Dinâmica no `config.json` com Hot-Reload (`server_rust`): `control_config.rs` com `ControlTuningConfig` (9 campos, defaults serde, `.sanitized()` com clamps, `From<&AppConfig>`), watcher de 2 s que nunca aborta o servidor em JSON inválido e faz broadcast de `controlConfigUpdated`; `AppConfig` com os 9 campos + migração idempotente em `AppConfig::load()`; `portsList` passou a expor `midiConnected` e `controlConfig` (chaves aditivas, `"sync"` intocado). Validado com `cargo check` + `cargo test` (7 testes novos, 0 falhas).
 - [x] **Fase 2 — CONCLUÍDA** — Motor Genérico de Rampa Econômica e Handler `controlBatch` (`server_rust`): novo `midi/ramp.rs` (`RampKind`/`RampKey`, `ParamScale`, curvas raw↔dB da 01V96, `plan_ramp_steps` puro e `RampManager` com token + cancelamento conservador por confirmações); `state.rs` com `get_control_value`/`get_fx_param_value`; `control`, `setPan` e `changeFxParam` refatorados para helpers que passam pela rampa; novo listener `controlBatch` com dedupe (última ocorrência vence) e `controlBatchAck` (sempre, com `accepted` e `applied`); `requestConnect` aceita `skipSync`; `midi_receiver.rs` cancela rampa em toque físico (eco esperado não cancela; 2 leituras divergentes seguidas confirmam o toque); `main.rs` conecta o `RampManager`. Pós-QA: mapa de canal único em `midi/channel.rs`, planejadores e handlers deduplicados, guard para `max_steps < 2`. Validado com `cargo check` + `cargo test` (70 testes, 0 falhas).
@@ -599,9 +599,15 @@ Para **cada um** dos controladores abaixo (que possuem timers próprios fora do 
 
 ---
 
-### Fase 6 — `sync` Não-Destrutivo e Eliminação do Duplo `sync` (`public_new` e `public`)
+### ✅ [CONCLUÍDA] Fase 6 — `sync` Não-Destrutivo e Eliminação do Duplo `sync` (`public_new` e `public`)
 
 **Objetivo:** Quando o celular reconectar, atualizar valores no lugar sem destruir o DOM nem arrancar botões debaixo do dedo; só recriar a tela na primeira abertura ou se a estrutura de pareamento mudou; e preservar valores locais pendentes no `ControlOutbox`.
+
+> **Resumo do que foi entregue:**
+> - `socket.js` (ambos os frontends): snapshot `prevPairedSignature` (channels/mixes/buses) + `hadRenderedUI` (`#faders-container`) antes do loop do `sync`; durante a aplicação, parâmetros com pendência válida no `ControlOutbox` (fader/on/solo/aux/pan de canais, mixes, buses e master, nas formas de canal que cada emissor usa) restauram o valor local pré-`Object.assign` no estado **e** no `updateUI`/indicador de pan; ao final, `initUI()` só roda se `!hadRenderedUI` ou se a assinatura de pareamento mudou — senão reconcilia no lugar (`checkMasterSoloIndicator`, badges de patch desktop, locks) e chama `onSyncComplete()` (já ligado na Fase 5).
+> - `portsList`: `conn()` só é chamado com `data.midiConnected !== true` (mesa já conectada no servidor não reconecta nem dispara segundo sync); `controlConfig`/`controlConfigUpdated` já ligados na Fase 5.
+> - `fx_core.js` (ambos): o handler `connect` já interrompia o stepper (`stopStepperHold()`) antes de qualquer `renderModal()` desde a Fase 4 — mantido como está.
+> - Validação: harness Node carregando os dois `socket.js` reais em VM com mocks e disparando os handlers verdadeiros de `sync`/`portsList` — 12 asserções por frontend (primeira carga reconstrói; reconnect sem mudança de Pair não chama `initUI`; pendente vence o sync no estado e no `updateUI`; mudança de Pair reconstrói; `midiConnected` liga/desliga o `conn()`), 0 falhas; `node --check` nos dois; suíte do outbox e `cargo test` seguem verdes.
 
 #### Arquivos Envolvidos
 - `public_new/modules/services/socket.js`
@@ -755,7 +761,7 @@ Executar com mock de `window`, `document`, DOM element (`isConnected`, `classLis
 3. **Fase 3 (`OverlayInfo` + Temas) — ✅ CONCLUÍDA:** `default.yaml` (`public_new` & `public`) + `theme-engine.js` + `overlay_info.css` + limpeza em `style.css` + `overlay_info.js` (`public_new` & `public`) + `OverlayInfo.hide('sync')` no `syncStatus` (`socket.js`) + correção em `macros.js` (`public_new` & `public`).
 4. **Fase 4 (`NudgeGuard` + `.destroy()`):** `nudge_guard.js` (`public_new` & `public`) + `channel_strip.js` + `main_view.js` + `outs_view.js` + `auxs_sends.js` + demais controladores de nudge em ambos os frontends + tags `<script>` nos `index.html`.
 5. **Fase 5 (`ControlOutbox`) - ✅ CONCLUÍDA:** `control_outbox.js` (`public_new` & `public`, arquivo idêntico) + guard em `meter_service.js` e `public/modules/socket.js` contra duplo hook do `wasmMidiDispatcher` + `<script>` nos `index.html` + `controlConfig`/`controlConfigUpdated`/`onSyncComplete`/guarda anti-eco nos `socket.js` → harness Node (46 asserções, 0 falhas).
-6. **Fase 6 (`sync` Não-Destrutivo):** `public_new/modules/services/socket.js` + `public/modules/socket.js` (`portsList`, snapshot de `paired`, preservação de pendentes, remoção de `initUI()` redundante, `onSyncComplete()`).
+6. **Fase 6 (`sync` Não-Destrutivo) - ✅ CONCLUÍDA:** `public_new/modules/services/socket.js` + `public/modules/socket.js` (`portsList` com `midiConnected`, snapshot de `paired`, preservação de pendentes, `initUI()` condicional, `onSyncComplete()`) → harness Node com os handlers reais (12 asserções/frontend, 0 falhas).
 7. **Suíte Completa de Testes & Verificação Final** (`cargo check`, `cargo test`, `node --check`, testes JS unitários completos).
 
 ### Mapa Resumido de Arquivos
@@ -782,10 +788,10 @@ Executar com mock de `window`, `document`, DOM element (`isConnected`, `classLis
 | `public_new` | `modules/core/events.js`, `components/macro_fader.js`, `components/volume_geral.js`, `screens/channel_setup/channel_setup_{dynamics,compressor,gate,eq}.js`, `modules/FXS/fx_core.js` | ✅ Concluído (Fase 4) | Registrar nudges/steppers no `NudgeGuard`, checar `isConnected`, `onpointercancel`, watchdog 10 s |
 | `public_new` | `modules/macros/macros.js` | ✅ Concluído (Fase 3) | Corrigir ordem de argumentos em `OverlayInfo.show('warning', ...)` |
 | `public_new` | `modules/services/meter_service.js` | ✅ Concluído (Fase 5) | Desativar duplo hook `wasmMidiDispatcher` quando `ControlOutbox` estiver ativo |
-| `public_new` | `modules/services/socket.js` | Partial (`syncStatus` Fase 3; `controlConfig`/`controlConfigUpdated`/`onSyncComplete` Fase 5; Fase 6 pendente) | `sync` não-destrutivo (paired diff + preserve pending), `portsList.midiConnected`, `controlConfigUpdated`, `syncStatus` via `hide('sync')` |
-| `public_new` | `index.html` | Partial (Fases 3–5 concluídas; cache-busting da Fase 6 pendente) | Ordem de scripts (`nudge_guard.js`, `overlay_info.js`, `control_outbox.js`) |
+| `public_new` | `modules/services/socket.js` | ✅ Concluído (Fases 3, 5–6) | `sync` não-destrutivo (paired diff + preserve pending), `portsList.midiConnected`, `controlConfigUpdated`, `syncStatus` via `hide('sync')` |
+| `public_new` | `index.html` | ✅ Concluído (Fases 3–6) | Ordem de scripts (`nudge_guard.js`, `overlay_info.js`, `control_outbox.js`) |
 | `public` | `modules/nudge_guard.js` | ✅ Concluído (Fase 4) | Paridade do `NudgeGuard` |
 | `public` | `modules/control_outbox.js` | **Novo** | Paridade do `ControlOutbox` |
 | `public` | `themes/default.yaml`, `style.css`, `modules/overlay_info.js`, `modules/macros.js` | ✅ Concluído (Fase 3) | Paridade visual e funcional de `OverlayInfo` + fix argumentos `macros.js` |
 | `public` | `modules/{channel_strip,events,auxs_sends,macro_fader,volume_geral,dynamics,compressor,gate,eq}.js`, `modules/FXS/fx_core.js` | ✅ Concluído (Fase 4) | Paridade completa de blindagem de nudges + `NudgeGuard.stopAll('initUI')` |
-| `public` | `modules/socket.js`, `index.html` | Partial (`index.html`: Fases 3–4 concluídas; `socket.js`: Fases 5–6 pendentes) | Paridade `sync` não-destrutivo, `portsList`, desativar duplo hook WASM, ordem de `<script>` |
+| `public` | `modules/socket.js`, `index.html` | ✅ Concluído (Fases 3, 5–6) | Paridade `sync` não-destrutivo, `portsList`, desativar duplo hook WASM, ordem de `<script>` |
