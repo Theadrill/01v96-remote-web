@@ -59,6 +59,11 @@
         if (socketEmitPatched || typeof socket === 'undefined' || !socket || typeof socket.emit !== 'function') {
             return;
         }
+        // Fase 5: com o ControlOutbox ativo, ele é o throttle/coalesce dos
+        // controles — o dispatcher WASM não deve embrulhar o emit por cima.
+        if (typeof ControlOutbox !== 'undefined' && ControlOutbox && typeof ControlOutbox.isActive === 'function' && ControlOutbox.isActive()) {
+            return;
+        }
         originalSocketEmit = socket.emit;
         socketEmitPatched = true;
 

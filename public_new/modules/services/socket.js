@@ -196,6 +196,14 @@ socket.on('syncStatus', (data) => {
     }
 });
 socket.on('update', (d) => {
+    // Fase 5: degraus da rampa do PRÓPRIO comando não movem o polegar local
+    // (o servidor continua transmitindo para mesa e demais clientes).
+    if (window.ControlOutbox && d && typeof d.type === 'string') {
+        const __echoBlocked = d.type === 'kPan'
+            ? window.ControlOutbox.isPanEchoBlocked(d.channel)
+            : window.ControlOutbox.isControlEchoBlocked(d.type, d.channel);
+        if (__echoBlocked) return;
+    }
     const isTrue = (d.value === 1 || d.value === true);
 
     // --- PAN ---
@@ -897,6 +905,8 @@ socket.on('sync', (s) => {
 
     if (window.PatchRegistry && typeof window.PatchRegistry.syncFromGlobalState === 'function') window.PatchRegistry.syncFromGlobalState();
     if (typeof window.renderRoutingOverview === 'function') window.renderRoutingOverview();
+    // Fase 5: sync aplicado — drena pendentes do usuário ainda dentro do TTL.
+    if (window.ControlOutbox && typeof window.ControlOutbox.onSyncComplete === 'function') window.ControlOutbox.onSyncComplete();
 });
 
 socket.on('scenesUpdated', (data) => {
@@ -1208,9 +1218,16 @@ socket.on('portsList', (data) => {
             toggleFlat.checked = window.eqFlatSkipHpfLpf;
         }
 
+        // Fase 5: tuning do ControlOutbox/rampa (hot-reload do config.json)
+        if (data.controlConfig && window.ControlOutbox) window.ControlOutbox.updateConfig(data.controlConfig);
+
         // Atualiza a UI inicial
         updateSceneDisplay();
     }
+});
+
+socket.on('controlConfigUpdated', (cfg) => {
+    if (cfg && window.ControlOutbox) window.ControlOutbox.updateConfig(cfg);
 });
 
 socket.on('eqFlatConfigUpdated', (data) => {

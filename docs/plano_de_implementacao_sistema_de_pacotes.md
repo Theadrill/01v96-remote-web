@@ -22,7 +22,7 @@
 
 ## 📊 Status de Execução do Plano
 
-> **Para os próximos modelos:** Atualize este checklist conforme concluir cada fase. As **Fases 1, 2, 3 e 4** já foram implementadas e validadas com testes unitários (Fases 1, 3 e 4 commitadas; Fase 2 concluída no working tree) — **NÃO as refaça**; avance diretamente para a próxima fase pendente conforme instrução do usuário (a ordem pendente é **5 → 6**).
+> **Para os próximos modelos:** Atualize este checklist conforme concluir cada fase. As **Fases 1, 2, 3, 4 e 5** já foram implementadas e validadas com testes unitários e commitadas localmente — **NÃO as refaça**; avance diretamente para a próxima fase pendente conforme instrução do usuário (a ordem pendente é **6**).
 
 - [x] **Fase 1 — CONCLUÍDA** — Configuração Dinâmica no `config.json` com Hot-Reload (`server_rust`): `control_config.rs` com `ControlTuningConfig` (9 campos, defaults serde, `.sanitized()` com clamps, `From<&AppConfig>`), watcher de 2 s que nunca aborta o servidor em JSON inválido e faz broadcast de `controlConfigUpdated`; `AppConfig` com os 9 campos + migração idempotente em `AppConfig::load()`; `portsList` passou a expor `midiConnected` e `controlConfig` (chaves aditivas, `"sync"` intocado). Validado com `cargo check` + `cargo test` (7 testes novos, 0 falhas).
 - [x] **Fase 2 — CONCLUÍDA** — Motor Genérico de Rampa Econômica e Handler `controlBatch` (`server_rust`): novo `midi/ramp.rs` (`RampKind`/`RampKey`, `ParamScale`, curvas raw↔dB da 01V96, `plan_ramp_steps` puro e `RampManager` com token + cancelamento conservador por confirmações); `state.rs` com `get_control_value`/`get_fx_param_value`; `control`, `setPan` e `changeFxParam` refatorados para helpers que passam pela rampa; novo listener `controlBatch` com dedupe (última ocorrência vence) e `controlBatchAck` (sempre, com `accepted` e `applied`); `requestConnect` aceita `skipSync`; `midi_receiver.rs` cancela rampa em toque físico (eco esperado não cancela; 2 leituras divergentes seguidas confirmam o toque); `main.rs` conecta o `RampManager`. Pós-QA: mapa de canal único em `midi/channel.rs`, planejadores e handlers deduplicados, guard para `max_steps < 2`. Validado com `cargo check` + `cargo test` (70 testes, 0 falhas).
@@ -494,9 +494,17 @@ Para **cada um** dos controladores abaixo (que possuem timers próprios fora do 
 
 ---
 
-### Fase 5 — Camada Central de Transporte / Outbox (`ControlOutbox`) em `public_new` e `public`
+### ✅ [CONCLUÍDA] Fase 5 — Camada Central de Transporte / Outbox (`ControlOutbox`) em `public_new` e `public`
 
 **Objetivo:** Interceptar 100% das saídas do socket numa camada única (padrão Middleware), mantendo resposta instantânea em rede boa, agrupando automaticamente cliques rápidos/lotes em rede instável com ACK de entrega, validade de 4 s (3–5 s configurável pelo `config.json`), proteção contra fila zumbi do Socket.IO v4 e feedback visual `"RECONECTANDO..."`.
+
+> **Resumo do que foi entregue (referência para as próximas fases):**
+> - Novo `control_outbox.js` **idêntico** nos dois frontends (`public_new/modules/services/control_outbox.js`, `public/modules/control_outbox.js`): embrulha `socket.emit` uma única vez (proxy ou cru, via `getUnderlyingSocket()`), classifica Grupos A/B/C/D, coalesce por chave (`control:`/`setPan:`/`fx:`) em `pendingMap`, leading-edge por microtask + janela `batchIntervalMs`, 1 lote em voo com `controlBatch`/`controlBatchAck`, TTL, timeout de ACK com reenvio idempotente, limpeza do `sendBuffer` no disconnect, banner `reconnecting` (sem alarme com aba oculta) e fallback de dreno de 600 ms sem `sync`. Classificação de toggle espelha `is_discrete` do servidor.
+> - `smooth` calculado no flush: contínuos com coalescência ou offline → `true`; toggles → `false`. Com `midi_ramp_always=false` (estado atual do `config.json`), só contínuos coalescidos/offline rampeiam.
+> - `socket.js` (ambos): `data.controlConfig` do `portsList` + listener `controlConfigUpdated` → `ControlOutbox.updateConfig`; `onSyncComplete()` no fim do handler `sync`; guarda anti-eco no handler `update` (`isControlEchoBlocked`/`isPanEchoBlocked` — degraus da rampa do próprio comando não movem o polegar local).
+> - `meter_service.js` (`public_new`) e `socket.js` (`public`): patch do `wasmMidiDispatcher` não embrulha mais `socket.emit` quando `ControlOutbox.isActive()`.
+> - `index.html` (ambos): `<script>` do outbox carregado após `globals.js`/`overlay_info.js` e antes de `meter_service.js`/`socket.js`, com bump de `?v=` dos arquivos alterados.
+> - Validação: `node --check` nos 5 arquivos JS; harness Node com mocks (23 asserções por frontend, 46 no total, 0 falhas) cobrindo macro batch, in-flight/coalescing, timeout de ACK, offline curto/longo com TTL, Grupos B/C, banner, aba oculta, limpeza de `sendBuffer` e hot-config. Backend Rust inalterado nesta fase (o `cargo test` segue verde da Fase 2).
 
 #### Arquivos Envolvidos
 - **Novo (`public_new`):** `public_new/modules/services/control_outbox.js` (carregado em `public_new/index.html` na Camada 1/2 logo após `globals.js` e `overlay_info.js`, **antes** de `meter_service.js` e `socket.js`)
@@ -746,7 +754,7 @@ Executar com mock de `window`, `document`, DOM element (`isConnected`, `classLis
 2. **Fase 2 (`server_rust`) - ✅ CONCLUÍDA:** `state.rs` (`get_control_value` / `get_fx_param_value`) + `midi/ramp.rs` + `midi/mod.rs` + `socket_handlers.rs` (`controlBatch`/`Ack`, `requestConnect` `skipSync`, integração `RampManager`) + `midi_receiver.rs` (`on_physical_midi_in`) + `main.rs` (wiring) → `cargo check && cargo test` (68 testes, 0 falhas).
 3. **Fase 3 (`OverlayInfo` + Temas) — ✅ CONCLUÍDA:** `default.yaml` (`public_new` & `public`) + `theme-engine.js` + `overlay_info.css` + limpeza em `style.css` + `overlay_info.js` (`public_new` & `public`) + `OverlayInfo.hide('sync')` no `syncStatus` (`socket.js`) + correção em `macros.js` (`public_new` & `public`).
 4. **Fase 4 (`NudgeGuard` + `.destroy()`):** `nudge_guard.js` (`public_new` & `public`) + `channel_strip.js` + `main_view.js` + `outs_view.js` + `auxs_sends.js` + demais controladores de nudge em ambos os frontends + tags `<script>` nos `index.html`.
-5. **Fase 5 (`ControlOutbox`):** `control_outbox.js` (`public_new` & `public`) + guard em `meter_service.js` e `public/modules/socket.js` contra duplo hook do `wasmMidiDispatcher` + `<script>` nos `index.html`.
+5. **Fase 5 (`ControlOutbox`) - ✅ CONCLUÍDA:** `control_outbox.js` (`public_new` & `public`, arquivo idêntico) + guard em `meter_service.js` e `public/modules/socket.js` contra duplo hook do `wasmMidiDispatcher` + `<script>` nos `index.html` + `controlConfig`/`controlConfigUpdated`/`onSyncComplete`/guarda anti-eco nos `socket.js` → harness Node (46 asserções, 0 falhas).
 6. **Fase 6 (`sync` Não-Destrutivo):** `public_new/modules/services/socket.js` + `public/modules/socket.js` (`portsList`, snapshot de `paired`, preservação de pendentes, remoção de `initUI()` redundante, `onSyncComplete()`).
 7. **Suíte Completa de Testes & Verificação Final** (`cargo check`, `cargo test`, `node --check`, testes JS unitários completos).
 
@@ -763,7 +771,7 @@ Executar com mock de `window`, `document`, DOM element (`isConnected`, `classLis
 | `server_rust` | `src/midi_receiver.rs` | ✅ Concluído (Fase 2) | Notificar `RampManager::on_physical_midi_in` (eco vs toque físico) |
 | `server_rust` | `src/main.rs` | ✅ Concluído (Fases 1–2) | hot-reload watcher + conexão do `RampManager` |
 | `public_new` | `modules/core/nudge_guard.js` | ✅ Concluído (Fase 4) | Registro global de stop de auto-repeat (`window` pointerup/cancel/blur/visibility/disconnect) |
-| `public_new` | `modules/services/control_outbox.js` | **Novo** | Middleware Outbox: ACK, batch/coalescing, TTL 4 s, proteção offline e `'reconnecting'` |
+| `public_new` | `modules/services/control_outbox.js` | ✅ Concluído (Fase 5) | Middleware Outbox: ACK, batch/coalescing, TTL 4 s, proteção offline e `'reconnecting'` (arquivo idêntico em `public/modules/control_outbox.js`) |
 | `public_new` | `styles/components/overlay_info.css` | ✅ Concluído (Fase 3) | Sair do placeholder e definir CSS completo baseado em `--overlay-info-*` |
 | `public_new` | `style.css` | ✅ Concluído (Fase 3) | Remover bloco duplicado `.overlay-info` / `.overlay-loader` |
 | `public_new` | `themes/default.yaml` | ✅ Concluído (Fase 3) | Nova seção `# ...` + `overlay_info:` preservando todos os comentários |
@@ -773,9 +781,9 @@ Executar com mock de `window`, `document`, DOM element (`isConnected`, `classLis
 | `public_new` | `modules/screens/main_view.js`, `outs_view.js`, `auxs_sends.js` | ✅ Concluído (Fase 4) | Chamar `strip.destroy()` antes de limpar DOM e no `deactivate()` |
 | `public_new` | `modules/core/events.js`, `components/macro_fader.js`, `components/volume_geral.js`, `screens/channel_setup/channel_setup_{dynamics,compressor,gate,eq}.js`, `modules/FXS/fx_core.js` | ✅ Concluído (Fase 4) | Registrar nudges/steppers no `NudgeGuard`, checar `isConnected`, `onpointercancel`, watchdog 10 s |
 | `public_new` | `modules/macros/macros.js` | ✅ Concluído (Fase 3) | Corrigir ordem de argumentos em `OverlayInfo.show('warning', ...)` |
-| `public_new` | `modules/services/meter_service.js` | Modificar | Desativar duplo hook `wasmMidiDispatcher` quando `ControlOutbox` estiver ativo |
-| `public_new` | `modules/services/socket.js` | Partial (`syncStatus` via `hide('sync')` concluído na Fase 3; Fases 5–6 pendentes) | `sync` não-destrutivo (paired diff + preserve pending), `portsList.midiConnected`, `controlConfigUpdated`, `syncStatus` via `hide('sync')` |
-| `public_new` | `index.html` | Partial (Fases 3–4 concluídas; Fase 5 pendente) | Ordem de scripts (`nudge_guard.js`, `overlay_info.js`, `control_outbox.js`) |
+| `public_new` | `modules/services/meter_service.js` | ✅ Concluído (Fase 5) | Desativar duplo hook `wasmMidiDispatcher` quando `ControlOutbox` estiver ativo |
+| `public_new` | `modules/services/socket.js` | Partial (`syncStatus` Fase 3; `controlConfig`/`controlConfigUpdated`/`onSyncComplete` Fase 5; Fase 6 pendente) | `sync` não-destrutivo (paired diff + preserve pending), `portsList.midiConnected`, `controlConfigUpdated`, `syncStatus` via `hide('sync')` |
+| `public_new` | `index.html` | Partial (Fases 3–5 concluídas; cache-busting da Fase 6 pendente) | Ordem de scripts (`nudge_guard.js`, `overlay_info.js`, `control_outbox.js`) |
 | `public` | `modules/nudge_guard.js` | ✅ Concluído (Fase 4) | Paridade do `NudgeGuard` |
 | `public` | `modules/control_outbox.js` | **Novo** | Paridade do `ControlOutbox` |
 | `public` | `themes/default.yaml`, `style.css`, `modules/overlay_info.js`, `modules/macros.js` | ✅ Concluído (Fase 3) | Paridade visual e funcional de `OverlayInfo` + fix argumentos `macros.js` |
