@@ -388,7 +388,8 @@ overlay_info:
   font_size: 13px
   font_weight: '700'
   letter_spacing: 1px
-  top_offset: 25px
+  top_offset: 15vh
+  bg_alpha: '0.6'
   z_index: '10002'
   shadow: none
   sync_color: '#00ff00'

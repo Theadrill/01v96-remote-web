@@ -555,6 +555,7 @@ var ThemeEngine = (function () {
         if (oi.font_weight)        root.style.setProperty('--overlay-info-font-weight', oi.font_weight);
         if (oi.letter_spacing)     root.style.setProperty('--overlay-info-letter-spacing', oi.letter_spacing);
         if (oi.top_offset)         root.style.setProperty('--overlay-info-top', oi.top_offset);
+        if (oi.bg_alpha)           root.style.setProperty('--overlay-info-bg-alpha', oi.bg_alpha);
         if (oi.z_index)            root.style.setProperty('--overlay-info-z-index', oi.z_index);
         if (oi.shadow)             root.style.setProperty('--overlay-info-shadow', oi.shadow);
         if (oi.sync_color)         root.style.setProperty('--overlay-info-sync-color', oi.sync_color);
