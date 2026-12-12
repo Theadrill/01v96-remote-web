@@ -7,6 +7,7 @@ use tracing::info;
 use crate::control_config::ControlTuningConfig;
 use crate::custom_scenes::{ChannelId, CustomSceneManager};
 use crate::midi::MidiScheduler;
+use crate::midi::ramp::{ParamScale, RampKey, RampManager, classify_control_scale, classify_fx_scale};
 use crate::network::{ConnectionManager, SyncManager};
 use crate::state::GlobalState;
 
@@ -16,6 +17,9 @@ pub struct ControlData {
     pub msg_type: String,
     pub channel: usize,
     pub value: f64,
+    /// Opcional: força rampa mesmo com `midi_ramp_always = false`. Default `None`.
+    #[serde(default)]
+    pub smooth: Option<bool>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Debug)]
@@ -81,6 +85,7 @@ pub fn register_handlers(
     custom_scene_manager: Arc<RwLock<CustomSceneManager>>,
     rta_manager: Arc<tokio::sync::Mutex<crate::rta_manager::RtaManager>>,
     control_tuning: Arc<RwLock<ControlTuningConfig>>,
+    ramp_manager: Arc<RampManager>,
 ) {
     let sync_manager_socket = sync_manager.clone();
     let scheduler_socket = scheduler.clone();
@@ -89,6 +94,7 @@ pub fn register_handlers(
     let csm_socket = custom_scene_manager.clone();
     let rta_socket_main = rta_manager.clone();
     let control_tuning_socket = control_tuning.clone();
+    let ramp_socket = ramp_manager.clone();
     let io_for_ns = io.clone();
 
     io.ns("/", move |socket: SocketRef| async move {
@@ -223,6 +229,8 @@ pub fn register_handlers(
 
         let scheduler_control = scheduler_socket.clone();
         let state_arc_control = global_state_socket.clone();
+        let ramp_control = ramp_socket.clone();
+        let io_control = io.clone();
         socket.on(
             "control",
             move |socket: SocketRef, data: Data<ControlData>| async move {
@@ -231,82 +239,129 @@ pub fn register_handlers(
                 }
                 info!("Controle recebido: {:?}", *data);
 
-                // Posição global de medidores (0D 03 0C): a mesa não ecoa writes,
-                // então propagamos a mudança para todos os clientes manualmente.
-                let meter_target = if data.msg_type == "kSetupMeterSetup/kMeterSetupInpPoint" {
-                    let mode = match data.value as i64 {
-                        0 => "pre_eq",
-                        2 => "post",
-                        _ => "pre",
-                    };
-                    Some(("channels", mode))
-                } else if data.msg_type == "kSetupMeterSetup/kMeterSetupOutPoint" {
-                    let mode = match data.value as i64 {
-                        0 => "pre_eq",
-                        2 => "post",
-                        _ => "pre",
-                    };
-                    Some(("master", mode))
-                } else {
-                    None
-                };
+                execute_control_command(
+                    &state_arc_control,
+                    &scheduler_control,
+                    &io_control,
+                    &ramp_control,
+                    &data.msg_type,
+                    data.channel,
+                    data.value,
+                    data.smooth.unwrap_or(false),
+                )
+                .await;
+            },
+        );
 
-                // Atualiza o estado interno
-                {
-                    let mut state = state_arc_control.write().await;
-                    let parsed = crate::midi::protocol::ParsedMidi::ControlChange {
-                        msg_type: data.msg_type.clone(),
-                        channel: data.channel,
-                        value: data.value,
-                    };
-                    state.apply_midi(&parsed);
-                    if let Some((target, mode)) = meter_target {
-                        if target == "master" {
-                            state.global_meter_pos_master = mode.to_string();
-                        } else {
-                            state.global_meter_pos_channels = mode.to_string();
+        // --- CONTROL BATCH (Fase 2; consumido pelo ControlOutbox da Fase 5) ---
+        let scheduler_batch = scheduler_socket.clone();
+        let state_batch = global_state_socket.clone();
+        let ramp_batch = ramp_socket.clone();
+        let io_batch = io.clone();
+        socket.on(
+            "controlBatch",
+            move |socket: SocketRef, data: Data<serde_json::Value>| async move {
+                if !require_setup(&socket) {
+                    return;
+                }
+                let batch_id = data
+                    .get("batchId")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .to_string();
+                let raw_items = data
+                    .get("items")
+                    .and_then(|v| v.as_array())
+                    .cloned()
+                    .unwrap_or_default();
+
+                // Dedupe por chave: a última ocorrência vence.
+                let items = dedupe_batch_items(raw_items);
+                let accepted = items.len();
+
+                for item in &items {
+                    let kind = item
+                        .get("kind")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("control");
+                    let value = item.get("value").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                    let smooth = item
+                        .get("smooth")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false);
+
+                    match kind {
+                        "control" => {
+                            let Some(msg_type) = item.get("type").and_then(|v| v.as_str()) else {
+                                continue;
+                            };
+                            let channel = item
+                                .get("channel")
+                                .and_then(|v| v.as_u64())
+                                .unwrap_or(0) as usize;
+                            execute_control_command(
+                                &state_batch,
+                                &scheduler_batch,
+                                &io_batch,
+                                &ramp_batch,
+                                msg_type,
+                                channel,
+                                value,
+                                smooth,
+                            )
+                            .await;
                         }
+                        "setPan" => {
+                            let ch = parse_pan_channel(item.get("channel"));
+                            execute_pan_command(
+                                &state_batch,
+                                &scheduler_batch,
+                                &io_batch,
+                                &ramp_batch,
+                                ch,
+                                value,
+                                smooth,
+                            )
+                            .await;
+                        }
+                        "changeFxParam" => {
+                            let Some(slot) =
+                                item.get("slot").and_then(|v| v.as_u64()).map(|v| v as usize)
+                            else {
+                                continue;
+                            };
+                            let Some(param) =
+                                item.get("param").and_then(|v| v.as_u64()).map(|v| v as usize)
+                            else {
+                                continue;
+                            };
+                            if slot < 4 {
+                                execute_fx_param_command(
+                                    &state_batch,
+                                    &scheduler_batch,
+                                    &io_batch,
+                                    &ramp_batch,
+                                    slot,
+                                    param,
+                                    value,
+                                    smooth,
+                                )
+                                .await;
+                            }
+                        }
+                        _ => {}
                     }
                 }
 
-                // Broadcast para TODOS os clientes (incluindo o enviador) para macros funcionarem corretamente
-                if let Ok(val) = serde_json::to_value(&*data) {
-                    socket.emit("update", &val).ok();
-                    socket.broadcast().emit("update", &val).await.ok();
-                }
-
-                // Propaga a posição dos medidores para todos os clientes (mesma forma do caminho de MIDI-in)
-                if let Some((target, mode)) = meter_target {
-                    let payload = serde_json::json!({ "target": target, "mode": mode });
-                    socket.emit("globalMeterPositionUpdated", &payload).ok();
-                    socket.broadcast().emit("globalMeterPositionUpdated", &payload).await.ok();
-                }
-
-                let is_binary = data.msg_type.contains("On") || data.msg_type.contains("Solo");
-                let mut converter = if is_binary {
-                    crate::midi::protocol::Converter::On
-                } else {
-                    crate::midi::protocol::Converter::Fader
-                };
-
-                let lower_type = data.msg_type.to_lowercase();
-                if lower_type.contains("att")
-                    || (data.msg_type.contains("EQ/") && data.msg_type.ends_with('G'))
-                    || data.msg_type.contains("Gain")
-                    || data.msg_type.contains("Threshold")
-                    || data.msg_type.contains("Range")
-                {
-                    converter = crate::midi::protocol::Converter::Signed;
-                }
-
-                if let Some(sysex) = crate::midi::protocol::build_change(
-                    &data.msg_type,
-                    data.channel as u8,
-                    data.value,
-                    converter,
-                ) {
-                    scheduler_control.enqueue(sysex, 0).await;
-                }
+                // ACK explícito sempre, inclusive para lote vazio.
+                let _ = socket.emit(
+                    "controlBatchAck",
+                    &serde_json::json!({
+                        "batchId": batch_id,
+                        "ok": true,
+                        "accepted": accepted
+                    }),
+                );
             },
         );
 
@@ -505,6 +560,8 @@ pub fn register_handlers(
 
         let scheduler_pan = scheduler_socket.clone();
         let state_pan = global_state_socket.clone();
+        let ramp_pan = ramp_socket.clone();
+        let io_pan = io.clone();
         socket.on(
             "setPan",
             move |socket: SocketRef, data: Data<PanData>| async move {
@@ -524,37 +581,16 @@ pub fn register_handlers(
                 };
                 info!("Pan recebido: CH={} (raw={:?}) Val={}", ch_num, data.channel, data.value);
 
-                // Update state
-                {
-                    let mut state = state_pan.write().await;
-                    let parsed = crate::midi::protocol::ParsedMidi::ControlChange {
-                        msg_type: "kPan".to_string(),
-                        channel: ch_num,
-                        value: data.value,
-                    };
-                    state.apply_midi(&parsed);
-                }
-
-                // Broadcast to all clients (matching Node.js format)
-                let update_ch = if ch_num == 52 {
-                    serde_json::json!("master")
-                } else {
-                    serde_json::json!(ch_num)
-                };
-                let update = serde_json::json!({
-                    "type": "kPan",
-                    "channel": update_ch,
-                    "value": data.value
-                });
-                socket.emit("update", &update).ok();
-                socket.broadcast().emit("update", &update).await.ok();
-
-                // Send to mesa via pan module
-                if let Some(sysex) =
-                    crate::midi::pan::build_pan_change(ch_num as i64, data.value)
-                {
-                    scheduler_pan.enqueue(sysex, 0).await;
-                }
+                execute_pan_command(
+                    &state_pan,
+                    &scheduler_pan,
+                    &io_pan,
+                    &ramp_pan,
+                    ch_num,
+                    data.value,
+                    false,
+                )
+                .await;
             },
         );
 
@@ -1662,8 +1698,18 @@ pub fn register_handlers(
                 }
                 let in_idx = data.get("inIdx").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
                 let out_idx = data.get("outIdx").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                let skip_sync = data
+                    .get("skipSync")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
 
                 if conn_mgr_rcon.is_connected() {
+                    // Fase 6: cliente já sincronizado pede reconexão sem sync duplicado.
+                    if skip_sync {
+                        let _ = socket
+                            .emit("connectResult", &serde_json::json!({ "success": true }));
+                        return;
+                    }
                     // Sempre emite o estado atual (parcial ou completo).
                     // Se o sync MIDI ainda está em andamento, o SyncManager emitirá
                     // outro sync completo quando terminar — sobrescrevendo este.
@@ -2603,35 +2649,31 @@ pub fn register_handlers(
         let sched_change_fx_param = scheduler_socket.clone();
         let state_change_fx_param = global_state_socket.clone();
         let io_change_fx_param = io.clone();
+        let ramp_change_fx_param = ramp_socket.clone();
         socket.on(
             "changeFxParam",
             move |_socket: SocketRef, data: Data<serde_json::Value>| async move {
-                let slot = data.get("slot").and_then(|v| v.as_u64()).map(|v| v as u8);
-                let param = data.get("param").and_then(|v| v.as_u64()).map(|v| v as u8);
+                let slot = data.get("slot").and_then(|v| v.as_u64()).map(|v| v as usize);
+                let param = data.get("param").and_then(|v| v.as_u64()).map(|v| v as usize);
                 let value = data.get("value").and_then(|v| v.as_f64());
+                let smooth = data
+                    .get("smooth")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
 
                 if let (Some(slot), Some(param), Some(value)) = (slot, param, value) {
                     if slot < 4 {
-                        if let Some(req) = crate::midi::protocol::build_fx_param_change(slot, param, value) {
-                            sched_change_fx_param.enqueue(req, 0).await;
-                        }
-                        let mut state = state_change_fx_param.write().await;
-                        let entry = state.fx_params.entry(slot as usize).or_default();
-                        entry.insert(param as usize, value);
-                        if param == 48 {
-                            if let Some(fx) = state.fx_types.get_mut(&(slot as usize)) {
-                                fx.mix = value;
-                            }
-                        } else if param == 52 {
-                            if let Some(fx) = state.fx_types.get_mut(&(slot as usize)) {
-                                fx.bypass = value > 0.0;
-                            }
-                        }
-                        let _ = io_change_fx_param.emit("fxParamUpdate", &serde_json::json!({
-                            "slot": slot,
-                            "param": param,
-                            "value": value
-                        })).await;
+                        execute_fx_param_command(
+                            &state_change_fx_param,
+                            &sched_change_fx_param,
+                            &io_change_fx_param,
+                            &ramp_change_fx_param,
+                            slot,
+                            param,
+                            value,
+                            smooth,
+                        )
+                        .await;
                     }
                 }
             },
@@ -2886,6 +2928,394 @@ pub fn register_handlers(
                 let _ = io_fx_out.emit("fxOutputsUpdate", &fx_out_json).await;
             },
         );
+    });
+}
+
+// ===========================================================================
+// Fase 2 — Execução de comandos contínuos com rampa econômica
+// ===========================================================================
+
+fn control_converter(msg_type: &str) -> crate::midi::protocol::Converter {
+    if msg_type.contains("On") || msg_type.contains("Solo") {
+        return crate::midi::protocol::Converter::On;
+    }
+    let lower_type = msg_type.to_lowercase();
+    if lower_type.contains("att")
+        || (msg_type.contains("EQ/") && msg_type.ends_with('G'))
+        || msg_type.contains("Gain")
+        || msg_type.contains("Threshold")
+        || msg_type.contains("Range")
+    {
+        crate::midi::protocol::Converter::Signed
+    } else {
+        crate::midi::protocol::Converter::Fader
+    }
+}
+
+fn meter_mode(value: f64) -> &'static str {
+    match value as i64 {
+        0 => "pre_eq",
+        2 => "post",
+        _ => "pre",
+    }
+}
+
+fn parse_pan_channel(value: Option<&serde_json::Value>) -> usize {
+    match value {
+        Some(serde_json::Value::Number(n)) => n.as_u64().unwrap_or(0) as usize,
+        Some(serde_json::Value::String(s)) => {
+            if s == "master" {
+                52
+            } else {
+                s.parse::<usize>().unwrap_or(0)
+            }
+        }
+        _ => 0,
+    }
+}
+
+fn batch_item_key(item: &serde_json::Value) -> String {
+    let kind = item
+        .get("kind")
+        .and_then(|v| v.as_str())
+        .unwrap_or("control");
+    match kind {
+        "control" => format!(
+            "control:{}:{}",
+            item.get("type").and_then(|v| v.as_str()).unwrap_or(""),
+            item.get("channel").and_then(|v| v.as_u64()).unwrap_or(0)
+        ),
+        "setPan" => format!(
+            "setPan:{}",
+            item.get("channel")
+                .map(|v| v.to_string())
+                .unwrap_or_default()
+        ),
+        "changeFxParam" => format!(
+            "fx:{}:{}",
+            item.get("slot").and_then(|v| v.as_u64()).unwrap_or(0),
+            item.get("param").and_then(|v| v.as_u64()).unwrap_or(0)
+        ),
+        other => format!("other:{}", other),
+    }
+}
+
+/// Remove duplicatas do lote mantendo a posição da primeira ocorrência e o
+/// valor da última (contrato de coalescing do `ControlOutbox`).
+fn dedupe_batch_items(items: Vec<serde_json::Value>) -> Vec<serde_json::Value> {
+    let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut out: Vec<serde_json::Value> = Vec::with_capacity(items.len());
+    for item in items {
+        let key = batch_item_key(&item);
+        if let Some(&idx) = seen.get(&key) {
+            out[idx] = item;
+        } else {
+            seen.insert(key, out.len());
+            out.push(item);
+        }
+    }
+    out
+}
+
+async fn apply_control_step(
+    state: &Arc<RwLock<GlobalState>>,
+    scheduler: &Arc<MidiScheduler>,
+    msg_type: &str,
+    channel: usize,
+    value: f64,
+) {
+    {
+        let mut st = state.write().await;
+        st.apply_midi(&crate::midi::protocol::ParsedMidi::ControlChange {
+            msg_type: msg_type.to_string(),
+            channel,
+            value,
+        });
+    }
+    if let Some(sysex) = crate::midi::protocol::build_change(
+        msg_type,
+        channel as u8,
+        value,
+        control_converter(msg_type),
+    ) {
+        scheduler.enqueue(sysex, 0).await;
+    }
+}
+
+async fn emit_control_update(io: &SocketIo, msg_type: &str, channel: usize, value: f64) {
+    let update = serde_json::json!({
+        "type": msg_type,
+        "channel": channel,
+        "value": value
+    });
+    let _ = io.emit("update", &update).await;
+}
+
+async fn execute_control_command(
+    state: &Arc<RwLock<GlobalState>>,
+    scheduler: &Arc<MidiScheduler>,
+    io: &SocketIo,
+    ramp: &Arc<RampManager>,
+    msg_type: &str,
+    channel: usize,
+    value: f64,
+    smooth: bool,
+) {
+    // Posição global de medidores (0D 03 0C): a mesa não ecoa writes, então
+    // propagamos a mudança para todos os clientes manualmente.
+    let meter_target = if msg_type == "kSetupMeterSetup/kMeterSetupInpPoint" {
+        Some(("channels", meter_mode(value)))
+    } else if msg_type == "kSetupMeterSetup/kMeterSetupOutPoint" {
+        Some(("master", meter_mode(value)))
+    } else {
+        None
+    };
+
+    if let Some((target, mode)) = meter_target {
+        {
+            let mut st = state.write().await;
+            if target == "master" {
+                st.global_meter_pos_master = mode.to_string();
+            } else {
+                st.global_meter_pos_channels = mode.to_string();
+            }
+        }
+        let payload = serde_json::json!({ "target": target, "mode": mode });
+        let _ = io.emit("globalMeterPositionUpdated", &payload).await;
+    }
+
+    let key = RampKey::control(msg_type, channel);
+    let current = state.read().await.get_control_value(msg_type, channel);
+    let scale = classify_control_scale(msg_type);
+
+    let (token, steps) = match current {
+        Some(cur) => ramp.plan(&key, cur, value, scale, smooth).await,
+        None => (0, vec![value]),
+    };
+    let multi_step = steps.len() > 1;
+
+    // Passo 1 é aplicado imediatamente (leading edge).
+    if multi_step {
+        ramp.note_step(&key, steps[0]).await;
+    }
+    apply_control_step(state, scheduler, msg_type, channel, steps[0]).await;
+    emit_control_update(io, msg_type, channel, steps[0]).await;
+
+    if !multi_step {
+        return;
+    }
+
+    let tuning = ramp.tuning().await;
+    let interval = std::time::Duration::from_millis(tuning.midi_ramp_step_interval_ms);
+    let state_task = state.clone();
+    let scheduler_task = scheduler.clone();
+    let io_task = io.clone();
+    let ramp_task = ramp.clone();
+    let key_task = key.clone();
+    let msg_type_task = msg_type.to_string();
+
+    tokio::spawn(async move {
+        for step in steps.into_iter().skip(1) {
+            tokio::time::sleep(interval).await;
+            // Novo comando web ou toque físico na mesa cancelam a rampa.
+            if !ramp_task.is_active(&key_task, token).await {
+                return;
+            }
+            ramp_task.note_step(&key_task, step).await;
+            apply_control_step(&state_task, &scheduler_task, &msg_type_task, channel, step).await;
+            emit_control_update(&io_task, &msg_type_task, channel, step).await;
+        }
+        ramp_task.finish(&key_task, token).await;
+    });
+}
+
+async fn apply_pan_step(
+    state: &Arc<RwLock<GlobalState>>,
+    scheduler: &Arc<MidiScheduler>,
+    io: &SocketIo,
+    ch_num: usize,
+    value: f64,
+) {
+    {
+        let mut st = state.write().await;
+        st.apply_midi(&crate::midi::protocol::ParsedMidi::ControlChange {
+            msg_type: "kPan".to_string(),
+            channel: ch_num,
+            value,
+        });
+    }
+
+    let update_ch = if ch_num == 52 {
+        serde_json::json!("master")
+    } else {
+        serde_json::json!(ch_num)
+    };
+    let update = serde_json::json!({
+        "type": "kPan",
+        "channel": update_ch,
+        "value": value
+    });
+    let _ = io.emit("update", &update).await;
+
+    if let Some(sysex) = crate::midi::pan::build_pan_change(ch_num as i64, value) {
+        scheduler.enqueue(sysex, 0).await;
+    }
+}
+
+async fn execute_pan_command(
+    state: &Arc<RwLock<GlobalState>>,
+    scheduler: &Arc<MidiScheduler>,
+    io: &SocketIo,
+    ramp: &Arc<RampManager>,
+    ch_num: usize,
+    value: f64,
+    smooth: bool,
+) {
+    let key = RampKey::pan(ch_num);
+    let current = state.read().await.get_control_value("kPan", ch_num);
+    let (token, steps) = match current {
+        Some(cur) => {
+            ramp.plan(
+                &key,
+                cur,
+                value,
+                ParamScale::Unitless {
+                    min_jump: 10.0,
+                    step_unit: 10.0,
+                },
+                smooth,
+            )
+            .await
+        }
+        None => (0, vec![value]),
+    };
+    let multi_step = steps.len() > 1;
+
+    if multi_step {
+        ramp.note_step(&key, steps[0]).await;
+    }
+    apply_pan_step(state, scheduler, io, ch_num, steps[0]).await;
+
+    if !multi_step {
+        return;
+    }
+
+    let tuning = ramp.tuning().await;
+    let interval = std::time::Duration::from_millis(tuning.midi_ramp_step_interval_ms);
+    let state_task = state.clone();
+    let scheduler_task = scheduler.clone();
+    let io_task = io.clone();
+    let ramp_task = ramp.clone();
+    let key_task = key.clone();
+
+    tokio::spawn(async move {
+        for step in steps.into_iter().skip(1) {
+            tokio::time::sleep(interval).await;
+            if !ramp_task.is_active(&key_task, token).await {
+                return;
+            }
+            ramp_task.note_step(&key_task, step).await;
+            apply_pan_step(&state_task, &scheduler_task, &io_task, ch_num, step).await;
+        }
+        ramp_task.finish(&key_task, token).await;
+    });
+}
+
+async fn apply_fx_param_step(
+    state: &Arc<RwLock<GlobalState>>,
+    scheduler: &Arc<MidiScheduler>,
+    io: &SocketIo,
+    slot: usize,
+    param: usize,
+    value: f64,
+) {
+    if let Some(req) =
+        crate::midi::protocol::build_fx_param_change(slot as u8, param as u8, value)
+    {
+        scheduler.enqueue(req, 0).await;
+    }
+    {
+        let mut st = state.write().await;
+        let entry = st.fx_params.entry(slot).or_default();
+        entry.insert(param, value);
+        if param == 48 {
+            if let Some(fx) = st.fx_types.get_mut(&slot) {
+                fx.mix = value;
+            }
+        } else if param == 52 {
+            if let Some(fx) = st.fx_types.get_mut(&slot) {
+                fx.bypass = value > 0.0;
+            }
+        }
+    }
+    let _ = io
+        .emit(
+            "fxParamUpdate",
+            &serde_json::json!({
+                "slot": slot,
+                "param": param,
+                "value": value
+            }),
+        )
+        .await;
+}
+
+async fn execute_fx_param_command(
+    state: &Arc<RwLock<GlobalState>>,
+    scheduler: &Arc<MidiScheduler>,
+    io: &SocketIo,
+    ramp: &Arc<RampManager>,
+    slot: usize,
+    param: usize,
+    value: f64,
+    smooth: bool,
+) {
+    let key = RampKey::fx_param(slot, param);
+    let current = state.read().await.get_fx_param_value(slot, param);
+    let (token, steps) = match current {
+        Some(cur) => {
+            ramp.plan(&key, cur, value, classify_fx_scale(param), smooth)
+                .await
+        }
+        None => (0, vec![value]),
+    };
+    let multi_step = steps.len() > 1;
+
+    if multi_step {
+        ramp.note_step(&key, steps[0]).await;
+    }
+    apply_fx_param_step(state, scheduler, io, slot, param, steps[0]).await;
+
+    if !multi_step {
+        return;
+    }
+
+    let tuning = ramp.tuning().await;
+    let interval = std::time::Duration::from_millis(tuning.midi_ramp_step_interval_ms);
+    let state_task = state.clone();
+    let scheduler_task = scheduler.clone();
+    let io_task = io.clone();
+    let ramp_task = ramp.clone();
+    let key_task = key.clone();
+
+    tokio::spawn(async move {
+        for step in steps.into_iter().skip(1) {
+            tokio::time::sleep(interval).await;
+            if !ramp_task.is_active(&key_task, token).await {
+                return;
+            }
+            ramp_task.note_step(&key_task, step).await;
+            apply_fx_param_step(
+                &state_task,
+                &scheduler_task,
+                &io_task,
+                slot,
+                param,
+                step,
+            )
+            .await;
+        }
+        ramp_task.finish(&key_task, token).await;
     });
 }
 

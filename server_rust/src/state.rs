@@ -1116,6 +1116,140 @@ impl GlobalState {
         }
     }
 
+    /// Leitura read-only do valor atual de um parâmetro contínuo.
+    ///
+    /// Espelha exatamente as chaves/canais usados em `apply_midi`, para que o
+    /// motor de rampa (Fase 2) sempre parta do valor autoritativo do estado.
+    pub fn get_control_value(&self, msg_type: &str, channel: usize) -> Option<f64> {
+        let mt = msg_type;
+
+        // AUX sends (level) vivem no canal de entrada.
+        if mt.starts_with("kInputAUX/") && mt.ends_with("Level") {
+            let ch_idx = if channel <= 31 {
+                Some(channel)
+            } else if (60..=67).contains(&channel) {
+                Some(32 + (channel - 60))
+            } else if (32..=39).contains(&channel) {
+                Some(channel)
+            } else {
+                None
+            }?;
+            let aux_num: usize = mt
+                .strip_prefix("kInputAUX/kAUX")
+                .and_then(|s| s.strip_suffix("Level"))
+                .and_then(|s| s.parse().ok())?;
+            let ch = self.channels.get(&ch_idx)?;
+            return match aux_num {
+                1 => Some(ch.aux1),
+                2 => Some(ch.aux2),
+                3 => Some(ch.aux3),
+                4 => Some(ch.aux4),
+                5 => Some(ch.aux5),
+                6 => Some(ch.aux6),
+                7 => Some(ch.aux7),
+                8 => Some(ch.aux8),
+                _ => None,
+            };
+        }
+
+        if mt == "kInputFader/kFader" {
+            let ch = if (60..=67).contains(&channel) {
+                32 + (channel - 60)
+            } else {
+                channel
+            };
+            return self.channels.get(&ch).map(|c| c.value);
+        }
+        if mt == "kStereoFader/kFader" {
+            return Some(self.master.value);
+        }
+        if mt == "kAUXFader/kFader" {
+            let local = if (36..=43).contains(&channel) {
+                channel - 36
+            } else {
+                channel
+            };
+            return self.mixes.get(&local).map(|m| m.value);
+        }
+        if mt == "kBusFader/kFader" {
+            let local = if (44..=51).contains(&channel) {
+                channel - 44
+            } else {
+                channel
+            };
+            return self.buses.get(&local).map(|b| b.value);
+        }
+
+        if mt.ends_with("/kAtt") {
+            return self.read_target_ref(mt, channel).map(|t| t.att());
+        }
+        if mt == "kPan" {
+            return self.read_target_ref(mt, channel).map(|t| t.pan());
+        }
+        if mt.contains("EQ/") {
+            let target = self.read_target_ref(mt, channel)?;
+            return read_eq_value(target.eq(), mt);
+        }
+        if mt.contains("Comp/") {
+            let target = self.read_target_ref(mt, channel)?;
+            return read_comp_value(target.comp(), mt);
+        }
+        if mt.contains("Gate/") {
+            let target = self.read_target_ref(mt, channel)?;
+            return target.gate().and_then(|g| read_gate_value(g, mt));
+        }
+
+        None
+    }
+
+    /// Leitura do valor atual de um parâmetro de FX.
+    pub fn get_fx_param_value(&self, slot: usize, param: usize) -> Option<f64> {
+        if let Some(value) = self.fx_params.get(&slot).and_then(|m| m.get(&param)) {
+            return Some(*value);
+        }
+        if param == 48 {
+            return self.fx_types.get(&slot).map(|fx| fx.mix);
+        }
+        if param == 52 {
+            return self.fx_types.get(&slot).map(|fx| if fx.bypass { 1.0 } else { 0.0 });
+        }
+        None
+    }
+
+    fn read_target_ref(&self, mt: &str, channel: usize) -> Option<TargetRef<'_>> {
+        if mt.starts_with("kInput") || mt == "kPan" {
+            if channel == 52 {
+                return Some(TargetRef::Master(&self.master));
+            }
+            if channel <= 31 {
+                return self.channels.get(&channel).map(TargetRef::Channel);
+            }
+            if (60..=67).contains(&channel) {
+                return self
+                    .channels
+                    .get(&(32 + (channel - 60)))
+                    .map(TargetRef::Channel);
+            }
+        } else if mt.starts_with("kAUX") {
+            let local = if (36..=43).contains(&channel) {
+                channel - 36
+            } else {
+                channel
+            };
+            return self.mixes.get(&local).map(TargetRef::MixBus);
+        } else if mt.starts_with("kBus") {
+            let local = if (44..=51).contains(&channel) {
+                channel - 44
+            } else {
+                channel
+            };
+            return self.buses.get(&local).map(TargetRef::MixBus);
+        } else if mt.starts_with("kStereo") {
+            return Some(TargetRef::Master(&self.master));
+        }
+        None
+    }
+
     fn get_target_for_mt(&mut self, mt: &str, channel: usize) -> Option<&mut dyn ChannelLike> {
         if mt.starts_with("kInput") || mt == "kPan" {
             if channel == 52 {
@@ -1307,6 +1441,104 @@ impl ChannelLike for MasterState {
     }
 }
 
+/// Referência read-only a um alvo de parâmetro (canal, mix/bus ou master).
+enum TargetRef<'a> {
+    Channel(&'a ChannelState),
+    MixBus(&'a MixBusState),
+    Master(&'a MasterState),
+}
+
+impl<'a> TargetRef<'a> {
+    fn att(&self) -> f64 {
+        match self {
+            TargetRef::Channel(c) => c.att,
+            TargetRef::MixBus(m) => m.att,
+            TargetRef::Master(m) => m.att,
+        }
+    }
+
+    fn pan(&self) -> f64 {
+        match self {
+            TargetRef::Channel(c) => c.pan,
+            TargetRef::MixBus(_) => 0.0,
+            TargetRef::Master(m) => m.pan,
+        }
+    }
+
+    fn eq(&self) -> &EqState {
+        match self {
+            TargetRef::Channel(c) => &c.eq,
+            TargetRef::MixBus(m) => &m.eq,
+            TargetRef::Master(m) => &m.eq,
+        }
+    }
+
+    fn comp(&self) -> &CompState {
+        match self {
+            TargetRef::Channel(c) => &c.comp,
+            TargetRef::MixBus(m) => &m.comp,
+            TargetRef::Master(m) => &m.comp,
+        }
+    }
+
+    fn gate(&self) -> Option<&GateState> {
+        match self {
+            TargetRef::Channel(c) => Some(&c.gate),
+            TargetRef::MixBus(_) | TargetRef::Master(_) => None,
+        }
+    }
+}
+
+fn read_eq_value(eq: &EqState, mt: &str) -> Option<f64> {
+    let key = mt.splitn(2, "EQ/").nth(1)?;
+    match key {
+        "kEQMode" => Some(eq.mode),
+        "kEQLowQ" => Some(eq.low.q),
+        "kEQLowF" => Some(eq.low.f),
+        "kEQLowG" => Some(eq.low.g),
+        "kEQHPFOn" => eq.low.hpf_on,
+        "kEQLowMidQ" => Some(eq.lowmid.q),
+        "kEQLowMidF" => Some(eq.lowmid.f),
+        "kEQLowMidG" => Some(eq.lowmid.g),
+        "kEQHiMidQ" => Some(eq.himid.q),
+        "kEQHiMidF" => Some(eq.himid.f),
+        "kEQHiMidG" => Some(eq.himid.g),
+        "kEQHiQ" => Some(eq.high.q),
+        "kEQHiF" => Some(eq.high.f),
+        "kEQHiG" => Some(eq.high.g),
+        "kEQLPFOn" => eq.high.lpf_on,
+        "kEQOn" => Some(if eq.on { 1.0 } else { 0.0 }),
+        _ => None,
+    }
+}
+
+fn read_comp_value(comp: &CompState, mt: &str) -> Option<f64> {
+    let key = mt.splitn(2, "Comp/").nth(1)?;
+    match key {
+        "kCompOn" => Some(if comp.on { 1.0 } else { 0.0 }),
+        "kCompThreshold" => Some(comp.thresh),
+        "kCompRatio" => Some(comp.ratio),
+        "kCompAttack" => Some(comp.attack),
+        "kCompRelease" => Some(comp.release),
+        "kCompGain" => Some(comp.gain),
+        "kCompKnee" => Some(comp.knee),
+        _ => None,
+    }
+}
+
+fn read_gate_value(gate: &GateState, mt: &str) -> Option<f64> {
+    let key = mt.splitn(2, "Gate/").nth(1)?;
+    match key {
+        "kGateOn" => Some(if gate.on { 1.0 } else { 0.0 }),
+        "kGateThreshold" => Some(gate.thresh),
+        "kGateRange" => Some(gate.range),
+        "kGateAttack" => Some(gate.attack),
+        "kGateHold" => Some(gate.hold),
+        "kGateDecay" => Some(gate.decay),
+        _ => None,
+    }
+}
+
 fn apply_comp_fields(comp: &mut CompState, mt: &str, value: f64) {
     let parts: Vec<&str> = mt.splitn(2, "Comp/").collect();
     if parts.len() < 2 {
@@ -1480,5 +1712,172 @@ mod tests {
         });
         assert_eq!(state.master.insert.patch_in, 121.0);
         assert_eq!(state.master.insert.patch_in_r, 122.0);
+    }
+
+    #[test]
+    fn test_get_control_value_consistency() {
+        let mut state = GlobalState::new();
+
+        // Inputs comuns e ST IN (60..67 mapeiam para 32..39).
+        for (ch, local) in [(0usize, 0usize), (5, 5), (60, 32), (67, 39)] {
+            state.apply_midi(&ParsedMidi::ControlChange {
+                msg_type: "kInputFader/kFader".to_string(),
+                channel: ch,
+                value: 500.0 + ch as f64,
+            });
+            assert_eq!(
+                state.get_control_value("kInputFader/kFader", ch),
+                Some(500.0 + ch as f64)
+            );
+            // Leitura pelo ID lógico também enxerga o mesmo canal.
+            assert_eq!(
+                state.get_control_value("kInputFader/kFader", local),
+                Some(500.0 + ch as f64)
+            );
+        }
+
+        // Mix em id 0..7 e 36..43.
+        state.apply_midi(&ParsedMidi::ControlChange {
+            msg_type: "kAUXFader/kFader".to_string(),
+            channel: 38,
+            value: 640.0,
+        });
+        assert_eq!(state.get_control_value("kAUXFader/kFader", 38), Some(640.0));
+        assert_eq!(state.get_control_value("kAUXFader/kFader", 2), Some(640.0));
+
+        // Bus em id 0..7 e 44..51.
+        state.apply_midi(&ParsedMidi::ControlChange {
+            msg_type: "kBusFader/kFader".to_string(),
+            channel: 45,
+            value: 700.0,
+        });
+        assert_eq!(state.get_control_value("kBusFader/kFader", 45), Some(700.0));
+        assert_eq!(state.get_control_value("kBusFader/kFader", 1), Some(700.0));
+
+        // Master.
+        state.apply_midi(&ParsedMidi::ControlChange {
+            msg_type: "kStereoFader/kFader".to_string(),
+            channel: 0,
+            value: 900.0,
+        });
+        assert_eq!(state.get_control_value("kStereoFader/kFader", 52), Some(900.0));
+
+        // AUX level, att, pan.
+        state.apply_midi(&ParsedMidi::ControlChange {
+            msg_type: "kInputAUX/kAUX3Level".to_string(),
+            channel: 4,
+            value: 321.0,
+        });
+        assert_eq!(
+            state.get_control_value("kInputAUX/kAUX3Level", 4),
+            Some(321.0)
+        );
+        state.apply_midi(&ParsedMidi::ControlChange {
+            msg_type: "kInputAttenuator/kAtt".to_string(),
+            channel: 6,
+            value: -120.0,
+        });
+        assert_eq!(
+            state.get_control_value("kInputAttenuator/kAtt", 6),
+            Some(-120.0)
+        );
+        state.apply_midi(&ParsedMidi::ControlChange {
+            msg_type: "kPan".to_string(),
+            channel: 7,
+            value: -25.0,
+        });
+        assert_eq!(state.get_control_value("kPan", 7), Some(-25.0));
+        state.apply_midi(&ParsedMidi::ControlChange {
+            msg_type: "kPan".to_string(),
+            channel: 52,
+            value: 12.0,
+        });
+        assert_eq!(state.get_control_value("kPan", 52), Some(12.0));
+
+        // EQ / Comp / Gate.
+        for (mt, value) in [
+            ("kInputEQ/kEQLowG", -15.0),
+            ("kInputEQ/kEQHiMidQ", 22.0),
+            ("kInputEQ/kEQHiF", 80.0),
+        ] {
+            state.apply_midi(&ParsedMidi::ControlChange {
+                msg_type: mt.to_string(),
+                channel: 0,
+                value,
+            });
+            assert_eq!(state.get_control_value(mt, 0), Some(value), "{}", mt);
+        }
+        for (mt, value) in [
+            ("kInputComp/kCompThreshold", -240.0),
+            ("kInputComp/kCompGain", 42.0),
+            ("kInputComp/kCompRatio", 12.0),
+        ] {
+            state.apply_midi(&ParsedMidi::ControlChange {
+                msg_type: mt.to_string(),
+                channel: 0,
+                value,
+            });
+            assert_eq!(state.get_control_value(mt, 0), Some(value), "{}", mt);
+        }
+        for (mt, value) in [
+            ("kInputGate/kGateThreshold", -320.0),
+            ("kInputGate/kGateRange", -40.0),
+            ("kInputGate/kGateHold", 15.0),
+        ] {
+            state.apply_midi(&ParsedMidi::ControlChange {
+                msg_type: mt.to_string(),
+                channel: 0,
+                value,
+            });
+            assert_eq!(state.get_control_value(mt, 0), Some(value), "{}", mt);
+        }
+
+        // Comp do master (kStereoComp) e do mix (kAUXComp).
+        state.apply_midi(&ParsedMidi::ControlChange {
+            msg_type: "kStereoComp/kCompGain".to_string(),
+            channel: 52,
+            value: 33.0,
+        });
+        assert_eq!(
+            state.get_control_value("kStereoComp/kCompGain", 52),
+            Some(33.0)
+        );
+        state.apply_midi(&ParsedMidi::ControlChange {
+            msg_type: "kAUXComp/kCompThreshold".to_string(),
+            channel: 41,
+            value: -150.0,
+        });
+        assert_eq!(
+            state.get_control_value("kAUXComp/kCompThreshold", 41),
+            Some(-150.0)
+        );
+
+        // Parâmetro sem leitura mapeada devolve None.
+        assert_eq!(
+            state.get_control_value("kInputChannelOn/kChannelOn", 0),
+            None
+        );
+    }
+
+    #[test]
+    fn test_get_fx_param_value_with_mix_fallback() {
+        let mut state = GlobalState::new();
+        state
+            .fx_params
+            .entry(0)
+            .or_default()
+            .insert(20, 64.0);
+        assert_eq!(state.get_fx_param_value(0, 20), Some(64.0));
+        assert_eq!(state.get_fx_param_value(0, 21), None);
+
+        // Sempre que o parâmetro 48 não está no cache, cai no mix do FX type.
+        let entry = state.fx_types.entry(1).or_insert_with(|| FxTypeState {
+            id: 0,
+            name: "Test".to_string(),
+            bypass: false,
+            mix: 100.0,
+        });
+        entry.mix = 77.0;
+        assert_eq!(state.get_fx_param_value(1, 48), Some(77.0));
     }
 }

@@ -3,6 +3,7 @@ pub mod fx_list;
 pub mod pair;
 pub mod pan;
 pub mod protocol;
+pub mod ramp;
 pub mod remote_client;
 pub mod scheduler;
 pub mod sync_counter;

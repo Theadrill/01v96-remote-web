@@ -7,6 +7,7 @@ use tokio::sync::mpsc;
 use crate::midi::MidiScheduler;
 use crate::midi::SyncCounter;
 use crate::midi::master_meter::MasterMeter;
+use crate::midi::ramp::{RampKey, RampManager, is_discrete};
 use crate::network::ConnectionManager;
 use crate::state::GlobalState;
 
@@ -27,12 +28,14 @@ pub fn start_rx_loop(
     meter_fps: u32,
     is_remote_midi: bool,
     scheduler: Arc<MidiScheduler>,
+    ramp_manager: Arc<RampManager>,
 ) {
     let io_clone = io.clone();
     let state_arc_in = global_state.clone();
     let sync_counter_in = sync_counter.clone();
     let conn_mgr_recv = conn_mgr.clone();
     let master_meter_recv = master_meter.clone();
+    let ramp_recv = ramp_manager.clone();
     let recv_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let parsed_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let recv_count_log = recv_count.clone();
@@ -99,6 +102,7 @@ pub fn start_rx_loop(
                 let mut fx_inputs_emission: Option<serde_json::Value> = None;
                 let mut fx_outputs_emission: Option<serde_json::Value> = None;
                 let mut should_broadcast_names = false;
+                let mut physical_ramp: Option<(RampKey, f64)> = None;
 
                 // Detect mixer notifications BEFORE the parser runs.
                 // The parser misclassifies FX output patch notifications (section=13, group=2,
@@ -400,6 +404,15 @@ pub fn start_rx_loop(
                                         "value": value
                                     }),
                                 ));
+                                // Fase 2: distingue eco da própria rampa de toque físico.
+                                if !is_discrete(&msg_type) {
+                                    let key = if msg_type == "kPan" {
+                                        RampKey::pan(channel)
+                                    } else {
+                                        RampKey::control(&msg_type, channel)
+                                    };
+                                    physical_ramp = Some((key, value));
+                                }
                                 if msg_type == "kEffectInput/kEffectIn" {
                                     fx_inputs_emission = Some(
                                         serde_json::to_value(&state.fx_inputs).unwrap_or_default(),
@@ -530,6 +543,12 @@ pub fn start_rx_loop(
                         }
                     }
                 } // state lock released here
+
+                // Fase 2: cancela rampa se o operador mexeu na mesa física
+                // (eco da própria rampa apenas consome a entrada esperada).
+                if let Some((key, value)) = physical_ramp {
+                    ramp_recv.on_physical_midi_in(&key, value).await;
+                }
 
                 if let Some(v) = scenes_emission {
                     let _ = io_clone.emit("scenesUpdated", &v).await;

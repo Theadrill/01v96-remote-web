@@ -151,6 +151,9 @@ async fn async_main(
         config::get_project_root().join("config.json"),
     );
 
+    // --- MOTOR DE RAMPA ECONÔMICA (Fase 2) ---
+    let ramp_manager = Arc::new(midi::ramp::RampManager::new(control_tuning.clone()));
+
     // --- CUSTOM SCENES (precisa ser antes do SyncManager) ---
     let data_dir = {
         let root = config::get_project_root();
@@ -203,6 +206,7 @@ async fn async_main(
         custom_scene_manager.clone(),
         rta_manager,
         control_tuning,
+        ramp_manager.clone(),
     );
 
     // --- LOCALIZAR PASTA PUBLIC ---
@@ -293,6 +297,7 @@ async fn async_main(
         app_config.meter_fps_desktop,
         app_config.remote_midi,
         scheduler.clone(),
+        ramp_manager.clone(),
     );
 
     axum::serve(listener, app)
