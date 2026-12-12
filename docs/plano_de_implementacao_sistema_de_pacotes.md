@@ -500,7 +500,7 @@ Para **cada um** dos controladores abaixo (que possuem timers próprios fora do 
 
 > **Resumo do que foi entregue (referência para as próximas fases):**
 > - Novo `control_outbox.js` **idêntico** nos dois frontends (`public_new/modules/services/control_outbox.js`, `public/modules/control_outbox.js`): embrulha `socket.emit` uma única vez (proxy ou cru, via `getUnderlyingSocket()`), classifica Grupos A/B/C/D, coalesce por chave (`control:`/`setPan:`/`fx:`) em `pendingMap`, leading-edge por microtask + janela `batchIntervalMs`, 1 lote em voo com `controlBatch`/`controlBatchAck`, TTL, timeout de ACK com reenvio idempotente, limpeza do `sendBuffer` no disconnect, banner `reconnecting` (sem alarme com aba oculta) e fallback de dreno de 600 ms sem `sync`. Classificação de toggle espelha `is_discrete` do servidor.
-> - `smooth` calculado no flush: contínuos com coalescência ou offline → `true`; toggles → `false`. Com `midi_ramp_always=false` (estado atual do `config.json`), só contínuos coalescidos/offline rampeiam.
+> - `smooth` calculado no flush: contínuos offline (dreno na reconexão) ou com pedido explícito do chamador (`payload.smooth === true`) → `true`; toggles e **arrasto online coalescido → `false`** (uso normal = só coalescing, sem rampa; a rampa fica para salto discreto/offline — política ajustada pós-Fase 5 após testes ao vivo, e `midi_ramp_step_interval_ms` de volta a 60).
 > - `socket.js` (ambos): `data.controlConfig` do `portsList` + listener `controlConfigUpdated` → `ControlOutbox.updateConfig`; `onSyncComplete()` no fim do handler `sync`; guarda anti-eco no handler `update` (`isControlEchoBlocked`/`isPanEchoBlocked` — degraus da rampa do próprio comando não movem o polegar local).
 > - `meter_service.js` (`public_new`) e `socket.js` (`public`): patch do `wasmMidiDispatcher` não embrulha mais `socket.emit` quando `ControlOutbox.isActive()`.
 > - `index.html` (ambos): `<script>` do outbox carregado após `globals.js`/`overlay_info.js` e antes de `meter_service.js`/`socket.js`, com bump de `?v=` dos arquivos alterados.
@@ -569,7 +569,7 @@ Para **cada um** dos controladores abaixo (que possuem timers próprios fora do 
   1. Purga itens vencidos: `now - item.updatedAt > config.ttlMs` → descarta silenciosamente (logando em debug se expirou pós-offline).
   2. Se `pendingMap.size === 0` ou `!socket.connected` ou `inFlightBatch !== null`: sai.
   3. Move todos os itens de `pendingMap` para `items = [...]`, limpa `pendingMap`, cria `batchId = 'ob_' + Date.now() + '_' + (++seq)`.
-  4. Calcula `smooth` de cada item: `!item.isToggle && (item.fromOffline || item.coalescedCount > 1)`.
+  4. Calcula `smooth` de cada item: `!item.isToggle && (item.fromOffline || item.payload.smooth === true)`. (Política pós-teste ao vivo: arrasto online coalescido **não** rampeia — uso normal é só coalescing; a rampa vale para o dreno offline e saltos discretos com pedido explícito.)
   5. Salva `inFlightBatch = { batchId, itemsByKey, sentAt: now }`, seta `lastDispatchAt = now`, arma `ackTimer = setTimeout(handleAckTimeout, config.ackTimeoutMs)` e chama:
      ```js
      rawEmit.call(socket, 'controlBatch', { batchId, items: serializedItems });

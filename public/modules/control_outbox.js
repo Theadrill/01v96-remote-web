@@ -182,7 +182,11 @@
         var items = [];
         var rampWindowMs = config.rampMaxSteps * config.rampStepIntervalMs + 300;
         entries.forEach(function (entry) {
-            var smooth = !entry.isToggle && (entry.fromOffline || entry.coalescedCount > 1);
+            // Uso normal (arrasto online) = só coalescing, sem rampa: o
+            // `smooth` só vale para dreno offline (reconexão) ou pedido
+            // explícito do chamador (payload.smooth === true, ex.: macro).
+            var smooth = !entry.isToggle &&
+                (entry.fromOffline || entry.payload.smooth === true);
             items.push(serialize(entry, smooth));
             if (!entry.isToggle && (smooth || config.rampAlways)) {
                 recentRampUntil.set(entry.key, sentAt + rampWindowMs);
