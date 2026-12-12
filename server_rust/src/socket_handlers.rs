@@ -297,6 +297,7 @@ pub fn register_handlers(
                 }
 
                 let mut applied = 0usize;
+                let mut summaries: Vec<String> = Vec::with_capacity(items.len());
                 for item in &items {
                     let kind = item
                         .get("kind")
@@ -307,6 +308,32 @@ pub fn register_handlers(
                         .get("smooth")
                         .and_then(|v| v.as_bool())
                         .unwrap_or(false);
+
+                    // Resumo legível para o log do servidor (paridade com o
+                    // "Controle recebido" do handler legado, 1 linha por lote).
+                    summaries.push(match kind {
+                        "control" => format!(
+                            "{}:{}={}{}",
+                            item.get("type").and_then(|v| v.as_str()).unwrap_or("?"),
+                            item.get("channel").map(|v| v.to_string()).unwrap_or_else(|| "?".into()),
+                            value,
+                            if smooth { " (smooth)" } else { "" }
+                        ),
+                        "setPan" => format!(
+                            "kPan:{}={}{}",
+                            item.get("channel").map(|v| v.to_string()).unwrap_or_else(|| "?".into()),
+                            value,
+                            if smooth { " (smooth)" } else { "" }
+                        ),
+                        "changeFxParam" => format!(
+                            "fx{}.{}={}{}",
+                            item.get("slot").map(|v| v.to_string()).unwrap_or_else(|| "?".into()),
+                            item.get("param").map(|v| v.to_string()).unwrap_or_else(|| "?".into()),
+                            value,
+                            if smooth { " (smooth)" } else { "" }
+                        ),
+                        other => format!("{}?", other),
+                    });
 
                     match kind {
                         "control" => {
@@ -372,6 +399,18 @@ pub fn register_handlers(
                         }
                         _ => {}
                     }
+                }
+
+                if summaries.is_empty() {
+                    tracing::info!("📦 [controlBatch] id={} lote vazio", batch_id);
+                } else {
+                    tracing::info!(
+                        "📦 [controlBatch] id={} aplicado {}/{} :: {}",
+                        batch_id,
+                        applied,
+                        accepted,
+                        summaries.join(" | ")
+                    );
                 }
 
                 // ACK explícito sempre, inclusive para lote vazio: `accepted`

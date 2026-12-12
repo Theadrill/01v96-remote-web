@@ -467,6 +467,12 @@ impl RampManager {
         let cfg = self.tuning().await;
         let token = self.next_token.fetch_add(1, Ordering::SeqCst);
         let steps = plan_ramp_steps(scale, current, target, smooth_hint, &cfg);
+        if steps.len() > 1 {
+            info!(
+                "🪜 [RAMP] {:?} {} -> {} em {} passos {:?}",
+                key, current, target, steps.len(), steps
+            );
+        }
 
         let mut active = self.active.lock().await;
         if steps.len() > 1 {
@@ -530,6 +536,7 @@ impl RampManager {
         let mut active = self.active.lock().await;
         if active.get(key).map(|r| r.token) == Some(token) {
             active.remove(key);
+            info!("✅ [RAMP] concluída: {:?}", key);
         }
     }
 }
