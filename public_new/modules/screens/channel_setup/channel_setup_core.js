@@ -169,6 +169,7 @@ var ChannelSetupCore = (function () {
                 chVal = mState.value !== undefined ? mState.value : 0;
                 isOn = !!mState.on;
                 isSolo = !!mState.solo;
+                panL = mState.pan !== undefined ? mState.pan : 0;
             } else if (isSt) {
                 var stChIdx = 32 + (ch - 60);
                 var stData = (typeof channelStates !== 'undefined' && channelStates[stChIdx]) ? channelStates[stChIdx] : {};
@@ -230,6 +231,33 @@ var ChannelSetupCore = (function () {
                     nudge: function (data) {
                         if (typeof nudgeFader === 'function') {
                             nudgeFader(isMaster ? 'master' : ch, data.direction);
+                        }
+                    },
+                    pan_change: function (data) {
+                        if (!data) return;
+                        var targetCh = null;
+                        var panVal = null;
+                        if (data.side === 'R' && isPaired && partnerId !== null) {
+                            targetCh = partnerId;
+                            panVal = data.panR;
+                        } else if (data.side === 'L' || data.side === null) {
+                            targetCh = isMaster ? 'master' : ch;
+                            panVal = data.panL;
+                        }
+                        if (targetCh === null || panVal === null || panVal === undefined) return;
+
+                        var st = typeof getChannelStateById === 'function' ? getChannelStateById(targetCh) : null;
+                        if (st) st.pan = panVal;
+
+                        if (typeof socket !== 'undefined' && socket.emit) {
+                            socket.emit('setPan', { channel: targetCh, value: panVal });
+                        }
+
+                        if (typeof MainView !== 'undefined' && MainView.isActive && MainView.isActive() && typeof MainView.updatePan === 'function') {
+                            MainView.updatePan(targetCh, panVal);
+                        }
+                        if (typeof OutsView !== 'undefined' && OutsView.isActive && OutsView.isActive() && typeof OutsView.updatePan === 'function') {
+                            OutsView.updatePan(targetCh, panVal);
                         }
                     }
                 }
@@ -566,21 +594,22 @@ var ChannelSetupCore = (function () {
     }
 
     function updatePan(ch, panValue, side) {
-        if (!_miniStripInstance) return;
+        if (!_miniStripInstance || typeof _miniStripInstance.setPanValue !== 'function') return;
         var active = _activeChannel;
         if (active === null || active === undefined) return;
 
-        var matches = false;
-        if (ch === 'master' || ch === 52) {
-            matches = (active === 52 || active === 'master');
-        } else if (typeof ch === 'number') {
-            matches = (active === ch);
-        } else {
-            matches = (active == ch);
+        var cfg = _miniStripInstance.config || {};
+        var isMasterMatch = (ch === 'master' || ch === 52) && (active === 52 || active === 'master');
+        var isPrimaryMatch = isMasterMatch || (typeof ch === 'number' ? active === ch : active == ch);
+        if (isPrimaryMatch) {
+            var resolvedSide = side || (cfg.isPaired ? 'L' : null);
+            _miniStripInstance.setPanValue(panValue, resolvedSide, false);
+            return;
         }
 
-        if (matches && typeof _miniStripInstance.setPanValue === 'function') {
-            _miniStripInstance.setPanValue(panValue, side || 'L', false);
+        var numericCh = typeof ch === 'number' ? ch : Number(ch);
+        if (cfg.isPaired && cfg.partnerId !== null && cfg.partnerId !== undefined && numericCh === cfg.partnerId) {
+            _miniStripInstance.setPanValue(panValue, side || 'R', false);
         }
     }
 
