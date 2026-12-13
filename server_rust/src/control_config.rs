@@ -45,7 +45,7 @@ pub fn default_control_batch_interval_ms() -> u64 {
 }
 
 pub fn default_midi_ramp_enabled() -> bool {
-    true
+    false
 }
 
 pub fn default_midi_ramp_always() -> bool {
@@ -299,7 +299,7 @@ mod tests {
         assert_eq!(cfg, ControlTuningConfig::default());
         assert_eq!(cfg.control_outbox_ttl_ms, 4000);
         assert_eq!(cfg.control_batch_interval_ms, 60);
-        assert!(cfg.midi_ramp_enabled);
+        assert!(!cfg.midi_ramp_enabled);
         assert!(cfg.midi_ramp_always);
         assert!(!cfg.midi_ramp_on_decrease);
         assert_eq!(cfg.midi_ramp_min_jump_db, 2.0);

@@ -27,9 +27,10 @@
         reconnectBannerDelayMs: 1500,
         // Espelho do servidor (portsList.controlConfig) para a janela em que
         // os degraus da rampa ainda podem chegar e mover o polegar alheio.
+        rampEnabled: false,
         rampMaxSteps: 5,
         rampStepIntervalMs: 60,
-        rampAlways: true,
+        rampAlways: false,
     };
 
     // ------------------------------------------------------------ classificação
@@ -184,11 +185,12 @@
         entries.forEach(function (entry) {
             // Uso normal (arrasto online) = só coalescing, sem rampa: o
             // `smooth` só vale para dreno offline (reconexão) ou pedido
-            // explícito do chamador (payload.smooth === true, ex.: macro).
-            var smooth = !entry.isToggle &&
+            // explícito do chamador (payload.smooth === true, ex.: macro),
+            // e apenas quando a rampa está habilitada (`midi_ramp_enabled`).
+            var smooth = config.rampEnabled && !entry.isToggle &&
                 (entry.fromOffline || entry.payload.smooth === true);
             items.push(serialize(entry, smooth));
-            if (!entry.isToggle && (smooth || config.rampAlways)) {
+            if (config.rampEnabled && !entry.isToggle && (smooth || config.rampAlways)) {
                 recentRampUntil.set(entry.key, sentAt + rampWindowMs);
             }
         });
@@ -393,6 +395,7 @@
             !!(inFlightBatch && entryValid(inFlightBatch.entries.get(key)));
     }
     function isEchoBlockedKey(key) {
+        if (!config.rampEnabled) return false;
         // Apenas a janela de uma rampa smooth já despachada bloqueia o eco
         // (degraus intermediários não devem mover o polegar de quem já está
         // no alvo). Pendente/em voo NÃO bloqueia: macros via MixerAPI só
@@ -407,6 +410,10 @@
         if (!cfg || typeof cfg !== 'object') return;
         if (Number.isFinite(cfg.control_outbox_ttl_ms)) config.ttlMs = cfg.control_outbox_ttl_ms;
         if (Number.isFinite(cfg.control_batch_interval_ms)) config.batchIntervalMs = cfg.control_batch_interval_ms;
+        if (typeof cfg.midi_ramp_enabled === 'boolean') {
+            config.rampEnabled = cfg.midi_ramp_enabled;
+            if (!config.rampEnabled) recentRampUntil.clear();
+        }
         if (Number.isFinite(cfg.midi_ramp_max_steps)) config.rampMaxSteps = cfg.midi_ramp_max_steps;
         if (Number.isFinite(cfg.midi_ramp_step_interval_ms)) config.rampStepIntervalMs = cfg.midi_ramp_step_interval_ms;
         if (typeof cfg.midi_ramp_always === 'boolean') config.rampAlways = cfg.midi_ramp_always;

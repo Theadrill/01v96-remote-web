@@ -546,7 +546,10 @@ mod tests {
     use super::*;
 
     fn cfg() -> ControlTuningConfig {
-        ControlTuningConfig::default()
+        ControlTuningConfig {
+            midi_ramp_enabled: true,
+            ..ControlTuningConfig::default()
+        }
     }
 
     #[test]
@@ -769,5 +772,49 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[tokio::test]
+    async fn test_disabled_ramp_always_returns_single_target() {
+        let cfg = ControlTuningConfig::default();
+        assert!(!cfg.midi_ramp_enabled);
+        assert!(cfg.midi_ramp_always);
+
+        // Mesmo com midi_ramp_always=true e smooth_hint=true, rampa desligada
+        // nunca gera passos intermediários em nenhuma escala contínua.
+        assert_eq!(
+            plan_ramp_steps(ParamScale::FaderRaw, 0.0, 823.0, true, &cfg),
+            vec![823.0]
+        );
+        assert_eq!(
+            plan_ramp_steps(ParamScale::TenthsDb, -300.0, 60.0, true, &cfg),
+            vec![60.0]
+        );
+        assert_eq!(
+            plan_ramp_steps(ParamScale::IntegerDb, -70.0, 0.0, true, &cfg),
+            vec![0.0]
+        );
+        assert_eq!(
+            plan_ramp_steps(
+                ParamScale::Unitless {
+                    min_jump: 10.0,
+                    step_unit: 10.0
+                },
+                -63.0,
+                63.0,
+                true,
+                &cfg
+            ),
+            vec![63.0]
+        );
+
+        let shared = Arc::new(RwLock::new(cfg));
+        let manager = RampManager::new(shared);
+        let key = RampKey::control("kInputFader/kFader", 0);
+        let (token, steps) = manager
+            .plan(&key, 0.0, 823.0, ParamScale::FaderRaw, true)
+            .await;
+        assert_eq!(steps, vec![823.0]);
+        assert!(!manager.is_active(&key, token).await);
     }
 }
