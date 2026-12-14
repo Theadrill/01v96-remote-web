@@ -5,7 +5,7 @@
  * Responsabilidade:
  * - Formatar e aplicar o título da aba do navegador (document.title).
  * - Título padrão (sem mesa conectada): "01V96 - LIVE SAFE" (mesmo do <title> estático).
- * - Com nome da mesa: "01V96 - <nome configurado no servidor>".
+ * - Com nome da mesa: "<nome configurado no servidor> - 01V96".
  * O nome é centralizado no ServerIdentityService (services/server_identity.js);
  * este service assina as trocas de nome e aplica o título. Sem o identity
  * service, sincroniza a partir de window.serverName.
@@ -31,7 +31,7 @@
 
         formatTitle(serverName) {
             const name = this._normalize(serverName);
-            return name ? `${this._brand} - ${name}` : this._defaultTitle;
+            return name ? `${name} - ${this._brand}` : this._defaultTitle;
         }
 
         setDeskName(serverName) {
