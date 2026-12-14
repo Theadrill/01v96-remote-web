@@ -675,13 +675,14 @@ class ChannelStrip {
             els.faderThumb.addEventListener('pointercancel', stopDrag);
         }
 
-        // 3. Roda do Mouse (ajusta volume ao rolar sobre a área do fader ou card de macro)
+        // 3. Roda do Mouse (ajusta volume ao rolar sobre a área do fader ou botões +/- do macro)
         const isMacro = cfg.mode === 'macro' || (cfg.type && cfg.type.startsWith('macro'));
         if (!cfg.isDisabled && !cfg.isLocked && isMacro && this.element) {
             const isMacroMusician = cfg.mode === 'macro_musician' || cfg.type === 'macro_musician';
             const isMacroAux = cfg.mode === 'macro_aux' || cfg.type === 'macro_aux';
             const macroWheelStep = isMacroMusician ? 0.25 : (isMacroAux ? 0.10 : 0.05);
-            this.element.addEventListener('wheel', (e) => {
+            const macroNudgeButtons = this.element.querySelectorAll('.desk-big-nudge, .mobile-big-nudge');
+            const handleMacroWheel = (e) => {
                 if (this.config.isDisabled || this.config.isLocked) return;
                 e.preventDefault();
                 e.stopPropagation();
@@ -691,7 +692,10 @@ class ChannelStrip {
                     this._applyMacroDelta(dir, macroWheelStep);
                 }
                 this._emitEvent('wheel', { dir, step: macroWheelStep, deltaY: e.deltaY });
-            }, { passive: false });
+            };
+            macroNudgeButtons.forEach(btn => {
+                btn.addEventListener('wheel', handleMacroWheel, { passive: false });
+            });
         } else if (!cfg.isDisabled && !cfg.isLocked && !isMacro && els.faderArea) {
             els.faderArea.addEventListener('wheel', (e) => {
                 e.preventDefault();
