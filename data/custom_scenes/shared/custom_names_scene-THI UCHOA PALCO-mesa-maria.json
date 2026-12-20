@@ -1,0 +1,198 @@
+{
+  "scene_name": "THI UCHOA PALCO",
+  "scene_id": 53,
+  "channels": {
+    "26": {
+      "name": "TOMS",
+      "short": "TOMS"
+    },
+    "2": {
+      "name": "CHIMBAL",
+      "short": "CHIM"
+    },
+    "21": {
+      "name": "DJ PALCO",
+      "short": "DJPA"
+    },
+    "9": {
+      "name": "CAVACO",
+      "short": "CAVA"
+    },
+    "7": {
+      "name": "TAMBORIM",
+      "short": "TAMB"
+    },
+    "mix6": {
+      "name": "MIX6",
+      "short": "MIX6"
+    },
+    "mix3": {
+      "name": "MIX3",
+      "short": "MIX3"
+    },
+    "38": {
+      "name": "CH 38",
+      "short": "CH38"
+    },
+    "16": {
+      "name": "CEL",
+      "short": "CEL "
+    },
+    "33": {
+      "name": "STER",
+      "short": "STER"
+    },
+    "32": {
+      "name": "KICK AGUDO",
+      "short": "KICK"
+    },
+    "mix2": {
+      "name": "MIX2",
+      "short": "MIX2"
+    },
+    "3": {
+      "name": "SURDAO",
+      "short": "SURD"
+    },
+    "bus2": {
+      "name": "JBL VAR",
+      "short": "JBLV"
+    },
+    "36": {
+      "name": "CH 36",
+      "short": "CH36"
+    },
+    "14": {
+      "name": "MIC 4",
+      "short": "MIC4"
+    },
+    "34": {
+      "name": "CH 34",
+      "short": "CH34"
+    },
+    "11": {
+      "name": "MIC PAND",
+      "short": "MICP"
+    },
+    "12": {
+      "name": "MIC 2",
+      "short": "MIC2"
+    },
+    "24": {
+      "name": "DJ 360",
+      "short": "DJ36"
+    },
+    "6": {
+      "name": "RECO",
+      "short": "RECO"
+    },
+    "15": {
+      "name": "REGENCIA",
+      "short": "REGE"
+    },
+    "40": {
+      "name": "CH 40",
+      "short": "CH40"
+    },
+    "mix5": {
+      "name": "MIX5",
+      "short": "MIX5"
+    },
+    "31": {
+      "name": "TANT AGUDO",
+      "short": "TANT"
+    },
+    "20": {
+      "name": "SFIO 4",
+      "short": "SFIO"
+    },
+    "25": {
+      "name": "SURDO BAT",
+      "short": "SURD"
+    },
+    "8": {
+      "name": "VIOL GRAVE",
+      "short": "VIOL"
+    },
+    "mix7": {
+      "name": "MIX7",
+      "short": "MIX7"
+    },
+    "37": {
+      "name": "STER",
+      "short": "STER"
+    },
+    "23": {
+      "name": "DJ 360",
+      "short": "DJ36"
+    },
+    "4": {
+      "name": "PANDEIRO",
+      "short": "PAND"
+    },
+    "29": {
+      "name": "VOZES",
+      "short": "VOZE"
+    },
+    "28": {
+      "name": "",
+      "short": "    "
+    },
+    "30": {
+      "name": "PAND AGUDO",
+      "short": "PAND"
+    },
+    "17": {
+      "name": "SFIO 1",
+      "short": "SFIO"
+    },
+    "39": {
+      "name": "STER",
+      "short": "STER"
+    },
+    "13": {
+      "name": "MIC 3",
+      "short": "MIC3"
+    },
+    "10": {
+      "name": "VIOLAO",
+      "short": "VIOL"
+    },
+    "22": {
+      "name": "DJ2",
+      "short": "DJ2 "
+    },
+    "mix4": {
+      "name": "MIX4",
+      "short": "MIX4"
+    },
+    "19": {
+      "name": "SFIO 3",
+      "short": "SFIO"
+    },
+    "35": {
+      "name": "STER",
+      "short": "STER"
+    },
+    "5": {
+      "name": "TANTAN",
+      "short": "TANT"
+    },
+    "18": {
+      "name": "MIC DJ",
+      "short": "MICD"
+    },
+    "27": {
+      "name": "",
+      "short": "    "
+    },
+    "master": {
+      "name": "STEREO",
+      "short": "STER"
+    },
+    "1": {
+      "name": "BUMBO",
+      "short": "BUMB"
+    }
+  }
+}

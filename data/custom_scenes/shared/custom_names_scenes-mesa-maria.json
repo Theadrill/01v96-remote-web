@@ -158,6 +158,18 @@
       "file": "custom_names_scene-SOMALIA 360-mesa-maria.json"
     },
     {
+      "custom_name": "SAID DE EMER PAL",
+      "physical_scene": "SAID DE EMER PAL",
+      "physical_id": 63,
+      "file": "custom_names_scene-SAID DE EMER PAL-mesa-maria.json"
+    },
+    {
+      "custom_name": "LIVRE P SONHAR P",
+      "physical_scene": "LIVRE P SONHAR P",
+      "physical_id": 64,
+      "file": "custom_names_scene-LIVRE P SONHAR P-mesa-maria.json"
+    },
+    {
       "custom_name": "SOMALIA PALCO",
       "physical_scene": "SOMALIA PALCO",
       "physical_id": 33,
@@ -170,10 +182,16 @@
       "file": "custom_names_scene-PGD ONLINE PAL-mesa-maria.json"
     },
     {
-      "custom_name": "SAID DE EMER PAL",
-      "physical_scene": "SAID DE EMER PAL",
-      "physical_id": 63,
-      "file": "custom_names_scene-SAID DE EMER PAL-mesa-maria.json"
+      "custom_name": "SAMUEL LEVY PALC",
+      "physical_scene": "SAMUEL LEVY PALC",
+      "physical_id": 58,
+      "file": "custom_names_scene-SAMUEL LEVY PALC-mesa-maria.json"
+    },
+    {
+      "custom_name": "THI UCHOA PALCO",
+      "physical_scene": "THI UCHOA PALCO",
+      "physical_id": 53,
+      "file": "custom_names_scene-THI UCHOA PALCO-mesa-maria.json"
     }
   ]
 }
