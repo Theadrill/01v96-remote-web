@@ -240,7 +240,7 @@
 
 ### Parte A — Problemas das alterações novas (ainda não commitadas)
 
-- [ ] **A1 (Alto) — Uma brecha deixa sobrescrever o `default.yaml` protegido (no servidor):**
+- [x] **A1 (Alto) — Uma brecha deixa sobrescrever o `default.yaml` protegido (no servidor):**
   Hoje o servidor tem uma regra: ninguém pode editar o `default.yaml` comum, só pela página especial de admin. Só que ainda existe uma "portinha lateral" antiga que diz *"se o pedido vier marcado como vindo da UI nova, pode gravar por cima do `default.yaml`"*. Hoje ninguém nem usa mais essa portinha, mas **quando a pasta `public_new/` for apagada no futuro**, ela vai redirecionar a gravação direto pro `default.yaml` principal em `public/` e ainda mandar pra nuvem no Git.
   **Correção:** fechar essa portinha de vez no servidor. Alterar `default.yaml` só pela rota própria do admin.
 
@@ -248,11 +248,11 @@
   Lá no topo desse arquivo existe uma etiqueta dizendo pro navegador: *"busque todos os arquivos de estilo e código dentro da pasta `/new/`"*. Hoje funciona porque a UI nova está em `/new/`. No dia em que ela virar a tela principal na raiz `/` e `/new/` sumir, essa página de admin vai abrir toda quebrada (não vai achar nada).
   **Correção:** tirar esse endereço `/new/` fixo da página de admin, deixando ela buscar os arquivos na própria pasta onde estiver.
 
-- [ ] **A3 (Alto) — Tema excluído que "volta dos mortos" (no servidor):**
+- [x] **A3 (Alto) — Tema excluído que "volta dos mortos" (no servidor):**
   Antes dessas alterações, editar um tema pelo editor da UI nova acabava criando uma cópia escondida em `public_new/themes/`. As mudanças novas corrigiram isso pros temas novos, **mas** o botão de excluir só apaga o arquivo de `public/themes/` (e da nuvem). Se existir uma cópia antiga em `public_new/themes/`, o tema some da lista, mas ainda volta a ser entregue pelo servidor se alguém pedir esse nome.
   **Correção:** ao excluir um tema, o servidor também checar `public_new/themes/` (enquanto essa pasta existir) e apagar qualquer resto lá dentro.
 
-- [ ] **A4 (Médio) — O código novo "desconfia" do servidor que está rodando hoje:**
+- [x] **A4 (Médio) — O código novo "desconfia" do servidor que está rodando hoje:**
   O `server_rust.exe` compilado atualmente já devolve o `default.yaml` certo da UI nova, só que ainda não coloca um "carimbo" dizendo de qual pasta veio. O código novo da tela passou a exigir esse carimbo:
   - No **navegador** (`/new/`), gera aviso amarelo e busca o arquivo uma segunda vez por outro caminho (no fim funciona).
   - No **app desktop (Tauri)**, descarta o `default.yaml` atualizado do servidor e usa a cópia antiga congelada dentro do instalador do app.
@@ -288,7 +288,7 @@
 
 ### Parte B — Problemas que já existiam antes
 
-- [ ] **B1 (Crítico) — Brecha de segurança no nome do tema no Windows (no servidor):**
+- [x] **B1 (Crítico) — Brecha de segurança no nome do tema no Windows (no servidor):**
   O servidor bloqueia nomes com `..`, `/` ou `\`, mas no Windows existe um truque: um nome começando com letra de disco, tipo `C:arquivo.yaml`, faz o Windows ignorar a pasta de temas e ir direto pra pasta onde o programa está rodando. Isso deixa ler, gravar ou apagar arquivos `.yaml` fora da pasta de temas — e até driblar a trava do `default.yaml`.
   **Correção:** proibir dois-pontos (`:`), nomes começando com ponto e qualquer coisa que não seja um nome de arquivo simples.
 
@@ -300,7 +300,7 @@
   Ao abrir na Mesa A (Tema A) e depois trocar pra Mesa B (Tema B), o motor de temas acha que "já carregou um tema do servidor antes" e não busca o tema da Mesa B.
   **Correção:** guardar qual endereço de servidor carregou o último tema; se o endereço mudar, buscar o tema novo.
 
-- [ ] **B4 (Alto) — O Ninja Sync tem um `default.yaml` velho na nuvem que pode esmagar o `default.yaml` novo:**
+- [x] **B4 (Alto) — O Ninja Sync tem um `default.yaml` velho na nuvem que pode esmagar o `default.yaml` novo:**
   O arquivo `data/shared/themes/default.yaml` é de setembro e não tem as seções mais novas da interface. Como o Ninja Sync inclui o `default.yaml` na sincronização, clicar em "Baixar da nuvem para o local" pode sobrescrever o `default.yaml` local com esse arquivo velho — destruindo o visual da UI após migrar `/new/` → `/`.
   **Correção:** fazer o Ninja Sync ignorar o `default.yaml` (sincronizar apenas temas customizados criados pelo usuário).
 
@@ -332,12 +332,12 @@
 
 Objetivo: eliminar riscos de segurança, perda/corrupção do `default.yaml`, temas zumbis e a incompatibilidade imediata do app Tauri com o `server_rust.exe` que já está rodando hoje.
 
-- [ ] **B1** (`server_rust/src/api/themes.rs`) — Blindar `sanitize_filename` contra prefixo de drive no Windows (`C:...`), `:`, caracteres de controle, nomes começando com `.` e extensão `.YAML`/`.YML` case-insensitive.
-- [ ] **A1** (`server_rust/src/api/themes.rs`) — Bloquear sempre `is_default_theme(&filename)` com `403 FORBIDDEN` em `save_theme` e manter `resolve_save_dir_from_root` apontando apenas para `public/themes/`.
-- [ ] **A3** (`server_rust/src/api/themes.rs`) — Em `delete_theme`, remover também a cópia residual em `public_new/themes/` (se a pasta existir).
-- [ ] **B4** (`server_rust/src/api/themes.rs`) — Excluir `is_default_theme(name)` de `sync_themes_if_enabled`, `compare_themes` e `set_sync_direction` para nunca sobrescrever o `default.yaml` do sistema com o arquivo antigo de `data/shared/themes/`.
-- [ ] **A4** (`public_new/modules/services/theme-engine.js`) — No fallback de `_fetchThemeContent` quando `_isTauri()` for `true`, tentar `_apiFetch('/new/themes/default.yaml?t=' + Date.now(), { cache: 'no-store' })` antes do bundle local `'themes/default.yaml'`, garantindo compatibilidade com o binário `58434f7`/`721e761`.
-- [ ] **Verificação da Etapa 1:** `cargo check`, `cargo test --bin server_rust` (incluindo testes diretos de `sanitize_filename`, Regra 3.5, `delete_theme` residual e exclusão de `default.yaml` no sync) + testes adversariais `node -` com `vm` para o fluxo Tauri/Web de `fetchThemeContent('default.yaml')`.
+- [x] **B1** (`server_rust/src/api/themes.rs`) — Blindar `sanitize_filename` contra prefixo de drive no Windows (`C:...`), `:`, caracteres de controle, nomes começando com `.` e extensão `.YAML`/`.YML` case-insensitive.
+- [x] **A1** (`server_rust/src/api/themes.rs`) — Bloquear sempre `is_default_theme(&filename)` com `403 FORBIDDEN` em `save_theme` e manter `resolve_save_dir_from_root` apontando apenas para `public/themes/`.
+- [x] **A3** (`server_rust/src/api/themes.rs`) — Em `delete_theme`, remover também a cópia residual em `public_new/themes/` (se a pasta existir).
+- [x] **B4** (`server_rust/src/api/themes.rs`) — Excluir `is_default_theme(name)` de `sync_themes_if_enabled`, `compare_themes` e `set_sync_direction` para nunca sobrescrever o `default.yaml` do sistema com o arquivo antigo de `data/shared/themes/`.
+- [x] **A4** (`public_new/modules/services/theme-engine.js`) — No fallback de `_fetchThemeContent` quando `_isTauri()` for `true`, tentar `_apiFetch('/new/themes/default.yaml?t=' + Date.now(), { cache: 'no-store' })` antes do bundle local `'themes/default.yaml'`, garantindo compatibilidade com o binário `58434f7`/`721e761`.
+- [x] **Verificação da Etapa 1:** `cargo check`, `cargo test --bin server_rust` (incluindo testes diretos de `sanitize_filename`, Regra 3.5, `delete_theme` residual e exclusão de `default.yaml` no sync) + testes adversariais `node -` com `vm` para o fluxo Tauri/Web de `fetchThemeContent('default.yaml')`.
 
 > **Nota sobre migração futura:** `A2` e `B2` (remoção de `/new/` hardcoded em `themes-admin.html`, `index.html` e `tests.html`) não quebram nada *enquanto `/new/` existir*, por isso estão na Etapa 2. Se quiser já deixar o projeto 100% pronto pra virar raiz `/` antes mesmo do push, eles são edições de poucas linhas e podem ser antecipados.
 
