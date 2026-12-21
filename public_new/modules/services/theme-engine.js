@@ -5,14 +5,40 @@
 var ThemeEngine = (function () {
     'use strict';
 
-    function _apply(yamlContent) {
+    var _loaded = false;
+    var _loadedFromServer = false;
+    var _loadPromise = null;
+    var _retryAfterCurrent = false;
+    var _retryForce = false;
+    var _applySeq = 0;
+
+    function _isDefaultThemeName(name) {
+        var lower = String(name || '').trim().toLowerCase();
+        return !lower || lower === 'default' || lower === 'default.yaml' || lower === 'default.yml';
+    }
+
+    function _getApiFetch() {
+        var isTauri = typeof window !== 'undefined' && !!window.isTauriEnv;
+        if (isTauri && typeof window.apiFetch === 'function') {
+            return window.apiFetch;
+        }
+        return fetch;
+    }
+
+    function _applyInternal(yamlContent) {
         if (typeof jsyaml === 'undefined') {
             console.warn('[ThemeEngine] js-yaml não carregado. Tema não aplicado.');
-            return;
+            return false;
         }
 
-        var theme = jsyaml.load(yamlContent);
-        if (!theme) return;
+        var theme;
+        try {
+            theme = jsyaml.load(yamlContent);
+        } catch (err) {
+            console.error('[ThemeEngine] Erro ao parsear YAML:', err);
+            return false;
+        }
+        if (!theme || typeof theme !== 'object' || Array.isArray(theme)) return false;
 
         var root = document.documentElement;
         var g = theme.global || {};
@@ -565,38 +591,136 @@ var ThemeEngine = (function () {
         if (oi.info_color)         root.style.setProperty('--overlay-info-info-color', oi.info_color);
         if (oi.copied_color)       root.style.setProperty('--overlay-info-copied-color', oi.copied_color);
         if (oi.reconnecting_color) root.style.setProperty('--overlay-info-reconnecting-color', oi.reconnecting_color);
+
+        return true;
+    }
+
+    function _apply(yamlContent) {
+        var ok = _applyInternal(yamlContent);
+        if (ok) {
+            _applySeq++;
+            _loaded = true;
+            _loadedFromServer = true;
+        }
+        return ok;
+    }
+
+    function _ensureLoaded(options) {
+        var force = !!(options && options.force);
+        if (!force && _loadedFromServer) {
+            return Promise.resolve(true);
+        }
+        if (_loadPromise) {
+            _retryAfterCurrent = true;
+            if (force) _retryForce = true;
+            return _loadPromise;
+        }
+
+        var startSeq = _applySeq;
+        var serverConfirmedDefault = false;
+        var fetchFn = _getApiFetch();
+        var basePath = (typeof window !== 'undefined' && window.location && window.location.pathname && window.location.pathname.indexOf('/new') !== -1)
+            ? '/new/themes/'
+            : 'themes/';
+
+        _loadPromise = Promise.resolve()
+            .then(function () {
+                return fetchFn('/api/themes/active?source=public_new', { cache: 'no-store' });
+            })
+            .then(function (r) {
+                if (!r || !r.ok) {
+                    throw new Error('Falha ao carregar tema ativo (' + (r ? r.status : 'sem resposta') + ')');
+                }
+                return r.json();
+            })
+            .then(function (data) {
+                if (_applySeq !== startSeq) {
+                    return true;
+                }
+                if (data && _isDefaultThemeName(data.active_theme) && data.source !== 'public_new') {
+                    serverConfirmedDefault = true;
+                    throw new Error('Servidor sem suporte a source=public_new para default.yaml');
+                }
+                if (!data || !data.content || !_applyInternal(data.content)) {
+                    throw new Error('Conteúdo do tema ativo inválido ou vazio');
+                }
+                _loaded = true;
+                _loadedFromServer = true;
+                return true;
+            })
+            .catch(function (e) {
+                console.warn('[ThemeEngine] Fallback para default.yaml:', e);
+                if (_applySeq !== startSeq || (_loaded && !force && !serverConfirmedDefault)) {
+                    return true;
+                }
+                return Promise.resolve()
+                    .then(function () {
+                        return fetch(basePath + 'default.yaml?t=' + Date.now(), { cache: 'no-store' });
+                    })
+                    .then(function (r) {
+                        if (!r || !r.ok) {
+                            throw new Error('Falha ao carregar tema local (' + (r ? r.status : 'sem resposta') + ')');
+                        }
+                        return r.text();
+                    })
+                    .then(function (yaml) {
+                        if (_applySeq !== startSeq) {
+                            return true;
+                        }
+                        if (!_applyInternal(yaml)) {
+                            throw new Error('Conteúdo de default.yaml inválido ou vazio');
+                        }
+                        _loaded = true;
+                        if (serverConfirmedDefault) {
+                            _loadedFromServer = true;
+                        }
+                        return true;
+                    })
+                    .catch(function (err) {
+                        console.error('[ThemeEngine] Erro final ao carregar tema:', err);
+                        return false;
+                    });
+            })
+            .finally(function () {
+                var shouldRetry = _retryAfterCurrent && (_retryForce || !_loadedFromServer);
+                var retryForce = _retryForce;
+                _retryAfterCurrent = false;
+                _retryForce = false;
+                _loadPromise = null;
+                if (shouldRetry) {
+                    _ensureLoaded(retryForce ? { force: true } : undefined);
+                }
+            });
+
+        return _loadPromise;
     }
 
     return {
-        apply: _apply
+        apply: _apply,
+        ensureLoaded: _ensureLoaded,
+        isLoaded: function () { return _loaded; }
     };
 })();
 
-// Auto-carregar tema no boot relativo ao escopo da aplicação
-document.addEventListener('DOMContentLoaded', function () {
-    var basePath = window.location.pathname.includes('/new') ? '/new/themes/' : 'themes/';
-    fetch(basePath + 'default.yaml?t=' + Date.now())
-        .then(function (r) {
-            if (!r.ok) throw new Error('Falha ao carregar tema local (' + r.status + ')');
-            return r.text();
-        })
-        .then(function (yaml) {
-            if (typeof ThemeEngine !== 'undefined' && ThemeEngine.apply) {
-                ThemeEngine.apply(yaml);
-            }
-        })
-        .catch(function (e) {
-            console.warn('[ThemeEngine] Fallback de carregamento de tema:', e);
-            const fetchFn = typeof window.apiFetch === 'function' ? window.apiFetch : fetch;
-            fetchFn('/api/themes/active')
-                .then(function (r) { return r.json(); })
-                .then(function (data) {
-                    if (data && data.content && typeof ThemeEngine !== 'undefined' && ThemeEngine.apply) {
-                        ThemeEngine.apply(data.content);
-                    }
-                })
-                .catch(function (err) {
-                    console.error('[ThemeEngine] Erro final ao carregar tema:', err);
-                });
-        });
+if (typeof window !== 'undefined') {
+    window.ThemeEngine = ThemeEngine;
+}
+
+// Auto-carregar tema no boot e re-tentar quando a aba voltar ao foco ou rede retornar
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', function () {
+        ThemeEngine.ensureLoaded();
+    });
+} else {
+    ThemeEngine.ensureLoaded();
+}
+
+document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'visible' && !ThemeEngine.isLoaded()) {
+        ThemeEngine.ensureLoaded();
+    }
+});
+
+window.addEventListener('online', function () {
+    ThemeEngine.ensureLoaded();
 });

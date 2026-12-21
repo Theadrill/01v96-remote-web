@@ -49,9 +49,16 @@ fn get_public_new_themes_dir() -> PathBuf {
     themes_dir
 }
 
-fn resolve_themes_dir(source: Option<&str>) -> PathBuf {
+fn normalized_theme_source(source: Option<&str>) -> &'static str {
     match source {
-        Some("public_new") => get_public_new_themes_dir(),
+        Some("public_new") => "public_new",
+        _ => "public",
+    }
+}
+
+fn resolve_themes_dir(source: Option<&str>) -> PathBuf {
+    match normalized_theme_source(source) {
+        "public_new" => get_public_new_themes_dir(),
         _ => get_themes_dir(),
     }
 }
@@ -233,22 +240,46 @@ async fn list_themes() -> Result<Json<Vec<ThemeInfo>>, (StatusCode, Json<Value>)
     Ok(Json(theme_map.into_values().collect()))
 }
 
-/// GET /api/themes/active
-async fn get_active_theme() -> Json<Value> {
-    let config = AppConfig::load();
-    let themes_dir = get_themes_dir();
-    let theme_path = themes_dir.join(&config.active_theme);
+fn resolve_active_theme_content(
+    active_theme: &str,
+    primary_dir: &std::path::Path,
+    fallback_dir: &std::path::Path,
+) -> String {
+    let filename = sanitize_filename(active_theme).unwrap_or_else(|| "default.yaml".to_string());
+    let mut candidates = vec![primary_dir.join(&filename)];
+    if fallback_dir != primary_dir {
+        candidates.push(fallback_dir.join(&filename));
+    }
+    candidates.push(primary_dir.join("default.yaml"));
+    if fallback_dir != primary_dir {
+        candidates.push(fallback_dir.join("default.yaml"));
+    }
 
-    let content = if theme_path.exists() {
-        fs::read_to_string(&theme_path).unwrap_or_default()
-    } else {
-        let default_path = themes_dir.join("default.yaml");
-        fs::read_to_string(&default_path).unwrap_or_default()
-    };
+    for path in candidates {
+        if path.exists() {
+            if let Ok(content) = fs::read_to_string(&path) {
+                if !content.trim().is_empty() {
+                    return content;
+                }
+            }
+        }
+    }
+
+    String::new()
+}
+
+/// GET /api/themes/active
+async fn get_active_theme(Query(query): Query<ThemeSourceQuery>) -> Json<Value> {
+    let config = AppConfig::load();
+    let source = normalized_theme_source(query.source.as_deref());
+    let primary_dir = resolve_themes_dir(Some(source));
+    let fallback_dir = get_themes_dir();
+    let content = resolve_active_theme_content(&config.active_theme, &primary_dir, &fallback_dir);
 
     Json(json!({
         "active_theme": config.active_theme,
         "ninja_sync_themes": config.ninja_sync_themes,
+        "source": source,
         "content": content
     }))
 }
@@ -303,7 +334,7 @@ async fn get_theme(
     Query(query): Query<ThemeSourceQuery>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     if name == "active" {
-        return Ok(get_active_theme().await);
+        return Ok(get_active_theme(Query(query)).await);
     }
 
     let filename = match sanitize_filename(&name) {
@@ -606,5 +637,95 @@ async fn set_sync_direction(
             StatusCode::BAD_REQUEST,
             Json(json!({ "error": "Direção de sincronização inválida" })),
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    struct TempThemeDirs {
+        root: PathBuf,
+        public_new: PathBuf,
+        public: PathBuf,
+    }
+
+    impl TempThemeDirs {
+        fn new(label: &str) -> Self {
+            let unique = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let root = std::env::temp_dir().join(format!(
+                "01v96_themes_test_{}_{}_{}",
+                label,
+                std::process::id(),
+                unique
+            ));
+            let public_new = root.join("public_new").join("themes");
+            let public = root.join("public").join("themes");
+            fs::create_dir_all(&public_new).unwrap();
+            fs::create_dir_all(&public).unwrap();
+            Self {
+                root,
+                public_new,
+                public,
+            }
+        }
+    }
+
+    impl Drop for TempThemeDirs {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.root);
+        }
+    }
+
+    #[test]
+    fn active_theme_prefers_public_new_default() {
+        let dirs = TempThemeDirs::new("prefers_public_new");
+        fs::write(dirs.public_new.join("default.yaml"), "source: public_new\n").unwrap();
+        fs::write(dirs.public.join("default.yaml"), "source: public\n").unwrap();
+
+        let content = resolve_active_theme_content("default.yaml", &dirs.public_new, &dirs.public);
+        assert_eq!(content, "source: public_new\n");
+    }
+
+    #[test]
+    fn active_theme_falls_back_to_public_for_custom_theme() {
+        let dirs = TempThemeDirs::new("custom_fallback");
+        fs::write(dirs.public_new.join("default.yaml"), "source: new_default\n").unwrap();
+        fs::write(dirs.public.join("custom.yaml"), "source: public_custom\n").unwrap();
+
+        let content = resolve_active_theme_content("custom.yaml", &dirs.public_new, &dirs.public);
+        assert_eq!(content, "source: public_custom\n");
+    }
+
+    #[test]
+    fn active_theme_falls_back_to_primary_default_when_missing() {
+        let dirs = TempThemeDirs::new("missing_fallback");
+        fs::write(dirs.public_new.join("default.yaml"), "source: new_default\n").unwrap();
+        fs::write(dirs.public.join("default.yaml"), "source: public_default\n").unwrap();
+
+        let content = resolve_active_theme_content("nonexistent.yaml", &dirs.public_new, &dirs.public);
+        assert_eq!(content, "source: new_default\n");
+    }
+
+    #[test]
+    fn active_theme_sanitizes_path_traversal() {
+        let dirs = TempThemeDirs::new("traversal");
+        fs::write(dirs.public_new.join("default.yaml"), "source: safe_default\n").unwrap();
+        fs::write(dirs.root.join("secret.yaml"), "source: secret\n").unwrap();
+
+        let content = resolve_active_theme_content("../secret", &dirs.public_new, &dirs.public);
+        assert_eq!(content, "source: safe_default\n");
+    }
+
+    #[test]
+    fn normalizes_theme_source_values() {
+        assert_eq!(normalized_theme_source(Some("public_new")), "public_new");
+        assert_eq!(normalized_theme_source(Some("public")), "public");
+        assert_eq!(normalized_theme_source(Some("unknown")), "public");
+        assert_eq!(normalized_theme_source(None), "public");
     }
 }

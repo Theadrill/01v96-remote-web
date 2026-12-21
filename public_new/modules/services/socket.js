@@ -131,6 +131,9 @@ socket.on('connect', function () {
     if (window.MeterService && typeof window.MeterService.ensureReady === 'function') {
         window.MeterService.ensureReady();
     }
+    if (window.ThemeEngine && typeof window.ThemeEngine.ensureLoaded === 'function') {
+        window.ThemeEngine.ensureLoaded();
+    }
     // requestGlobalNames() removido: o servidor agora faz o push passivo (resolvedNamesUpdated)
 });
 socket.on('disconnect', function () {
@@ -147,6 +150,9 @@ if (typeof socket !== 'undefined' && socket.connected) {
     requestSetupStatus();
     if (window.MeterService && typeof window.MeterService.ensureReady === 'function') {
         window.MeterService.ensureReady();
+    }
+    if (window.ThemeEngine && typeof window.ThemeEngine.ensureLoaded === 'function') {
+        window.ThemeEngine.ensureLoaded();
     }
     // requestGlobalNames() removido
 }

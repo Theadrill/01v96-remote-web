@@ -49,10 +49,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-async fn no_cache_css_mw(request: Request<Body>, next: Next) -> Response {
-    let is_css = request.uri().path().ends_with(".css");
+fn should_disable_cache(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    lower.is_empty()
+        || lower.ends_with('/')
+        || lower.ends_with(".html")
+        || lower.ends_with(".css")
+        || lower.ends_with(".yaml")
+        || lower.ends_with(".yml")
+}
+
+async fn no_cache_static_mw(request: Request<Body>, next: Next) -> Response {
+    let disable_cache = should_disable_cache(request.uri().path());
     let mut response = next.run(request).await;
-    if is_css {
+    if disable_cache {
         response.headers_mut().insert(
             "Cache-Control",
             HeaderValue::from_static("no-cache, no-store, must-revalidate"),
@@ -252,10 +262,15 @@ async fn async_main(
     let app = Router::new()
         .nest("/api", api::router(global_state_api.clone(), custom_scene_manager.clone(), io.clone()))
         .nest_service("/canvas", tower_http::services::ServeDir::new(canvas_dir))
-        .nest_service("/new", tower_http::services::ServeDir::new(public_new_dir))
+        .nest_service(
+            "/new",
+            ServiceBuilder::new()
+                .layer(middleware::from_fn(no_cache_static_mw))
+                .service(tower_http::services::ServeDir::new(public_new_dir)),
+        )
         .fallback_service(
             ServiceBuilder::new()
-                .layer(middleware::from_fn(no_cache_css_mw))
+                .layer(middleware::from_fn(no_cache_static_mw))
                 .service(tower_http::services::ServeDir::new(public_dir.clone()))
         )
         .layer(cors)
@@ -310,4 +325,26 @@ async fn async_main(
     // Shutdown: spawna novo processo e sai (porta ja liberada)
     let _ = std::process::Command::new(std::env::current_exe().unwrap()).spawn();
     std::process::exit(0);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::should_disable_cache;
+
+    #[test]
+    fn disables_cache_for_entry_styles_and_themes() {
+        assert!(should_disable_cache("/"));
+        assert!(should_disable_cache(""));
+        assert!(should_disable_cache("/index.html"));
+        assert!(should_disable_cache("/style.css"));
+        assert!(should_disable_cache("/themes/default.yaml"));
+        assert!(should_disable_cache("/themes/foo.YML"));
+    }
+
+    #[test]
+    fn keeps_cache_for_immutable_style_assets() {
+        assert!(!should_disable_cache("/app.js"));
+        assert!(!should_disable_cache("/wasm/client_wasm_bg.wasm"));
+        assert!(!should_disable_cache("/vendor/font.woff2"));
+    }
 }
