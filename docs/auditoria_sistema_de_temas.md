@@ -231,3 +231,137 @@
   - Chamada de `fetch` em `'use strict'` não usa mais referência solta (`var fetchFn = ...; fetchFn(...)`) e está protegida por `Promise.resolve().then(...)`.
 - **Rota futura `/` nos módulos JS de tema e Tauri pós-migração:** na Web em `/`, `ThemeEngine.getSource()` retorna `'public'`, não envia `?source=public_new` e usa `'themes/default.yaml'`; no Tauri contra servidor sem `public_new/`, o servidor ecoa `"source": "public_new"` lendo `public/themes/default.yaml` (testes VM T16 e T17).
 - **Cache HTTP em `main.rs`:** `no_cache_static_mw` cobre `/` e `/new` para `.html`, `.css`, `.yaml`, `.yml`, `/` e `""`.
+
+---
+
+## 6. Resumo Simplificado (linguagem acessível)
+
+> Explicação direta de cada achado, pensada para quem não programa em Rust e programa pouco em JavaScript. Marque cada checkbox conforme os itens forem corrigidos e validados.
+
+### Parte A — Problemas das alterações novas (ainda não commitadas)
+
+- [ ] **A1 (Alto) — Uma brecha deixa sobrescrever o `default.yaml` protegido (no servidor):**
+  Hoje o servidor tem uma regra: ninguém pode editar o `default.yaml` comum, só pela página especial de admin. Só que ainda existe uma "portinha lateral" antiga que diz *"se o pedido vier marcado como vindo da UI nova, pode gravar por cima do `default.yaml`"*. Hoje ninguém nem usa mais essa portinha, mas **quando a pasta `public_new/` for apagada no futuro**, ela vai redirecionar a gravação direto pro `default.yaml` principal em `public/` e ainda mandar pra nuvem no Git.
+  **Correção:** fechar essa portinha de vez no servidor. Alterar `default.yaml` só pela rota própria do admin.
+
+- [ ] **A2 (Alto) — A página `themes-admin.html` está presa no endereço `/new/`:**
+  Lá no topo desse arquivo existe uma etiqueta dizendo pro navegador: *"busque todos os arquivos de estilo e código dentro da pasta `/new/`"*. Hoje funciona porque a UI nova está em `/new/`. No dia em que ela virar a tela principal na raiz `/` e `/new/` sumir, essa página de admin vai abrir toda quebrada (não vai achar nada).
+  **Correção:** tirar esse endereço `/new/` fixo da página de admin, deixando ela buscar os arquivos na própria pasta onde estiver.
+
+- [ ] **A3 (Alto) — Tema excluído que "volta dos mortos" (no servidor):**
+  Antes dessas alterações, editar um tema pelo editor da UI nova acabava criando uma cópia escondida em `public_new/themes/`. As mudanças novas corrigiram isso pros temas novos, **mas** o botão de excluir só apaga o arquivo de `public/themes/` (e da nuvem). Se existir uma cópia antiga em `public_new/themes/`, o tema some da lista, mas ainda volta a ser entregue pelo servidor se alguém pedir esse nome.
+  **Correção:** ao excluir um tema, o servidor também checar `public_new/themes/` (enquanto essa pasta existir) e apagar qualquer resto lá dentro.
+
+- [ ] **A4 (Médio) — O código novo "desconfia" do servidor que está rodando hoje:**
+  O `server_rust.exe` compilado atualmente já devolve o `default.yaml` certo da UI nova, só que ainda não coloca um "carimbo" dizendo de qual pasta veio. O código novo da tela passou a exigir esse carimbo:
+  - No **navegador** (`/new/`), gera aviso amarelo e busca o arquivo uma segunda vez por outro caminho (no fim funciona).
+  - No **app desktop (Tauri)**, descarta o `default.yaml` atualizado do servidor e usa a cópia antiga congelada dentro do instalador do app.
+  **Correção:** no app desktop, se precisar recorrer ao plano B, tentar baixar o arquivo do próprio servidor antes de apelar pra cópia congelada dentro do app.
+
+- [ ] **A5 (Médio) — Se o `default.yaml` vier em branco (só espaços), criar/duplicar tema dá erro:**
+  Ao clicar em "Novo Tema", a tela pega o `default.yaml` como modelo; se falhar, ela usa um modelinho reserva simples. Só que se o arquivo vier só com espaços em branco, o sistema acha que "veio conteúdo", pula o modelo reserva e tenta salvar um tema vazio — aí o servidor rejeita com erro 400.
+  **Correção:** conferir se realmente existe texto útil (não só espaços/quebras de linha) antes de aceitar o conteúdo.
+
+- [ ] **A6 (Médio) — Voltar pra aba ou janela do app não tenta recuperar o tema do servidor:**
+  Se o app abrir antes do servidor ligar, ele aplica o tema padrão local como quebra-galho. Depois, quando o servidor sobe e você volta pra janela do app, hoje ele pensa *"ah, já tenho algum tema na tela, então tá bom"* e não busca o tema real do servidor.
+  **Correção:** tirar essa trava ao voltar pra aba/janela — deixar o motor de temas decidir sozinho se já carregou do servidor ou se ainda está no quebra-galho local.
+
+- [ ] **A7 (Médio) — Mensagem de erro confusa quando a rede/Tailscale engasga (erro 502):**
+  Se a conexão cair bem na hora de criar, duplicar, salvar ou apagar um tema, às vezes volta uma página HTML de erro (`502 Bad Gateway`) em vez de uma resposta normal. Em 4 lugares da tela, o código tenta ler esse HTML como dados normais e mostra um erro feio cheio de `<`, dizendo até *"Erro de sintaxe do YAML"* quando o problema foi só rede.
+  **Correção:** proteger a leitura desses erros (como já é feito no salvamento do modo admin) pra mostrar uma mensagem limpa de erro de servidor/conexão.
+
+- [ ] **A8 (Baixo) — Disputa bem rara ao editar cor ao vivo enquanto outro recarregamento está na fila:**
+  Se dois pedidos de recarregar tema acontecerem juntos e, bem nesse meio segundo, você mexer numa cor no editor ao vivo, o segundo pedido da fila pode terminar depois e sobrescrever a cor testada.
+  **Correção:** guardar o "número da vez" quando um pedido entra na fila e ignorar se você mexeu numa cor depois dele.
+
+- [ ] **A9 (Baixo) — Servidor lê o mesmo arquivo de tema duas vezes seguidas:**
+  Quando a tela pede um tema, o servidor abre o arquivo inteiro só pra ver se não está vazio, descarta o que leu e logo depois abre o mesmo arquivo de novo pra enviar.
+  **Correção:** simplificar pra ler o arquivo uma vez só.
+
+- [ ] **A10 (Baixo) — Pequenos ajustes de cache e limpeza:**
+  Duas páginas secundárias (`tests.html` e `themes-admin.html`) ficaram sem `?v=` em um script cada; `/api/themes/compare` é a única consulta de tema sem aviso de "não use cache"; uma função foi exposta sem necessidade real por causa de `loadThemeList()`; e `themes-admin.html` ficou com quebra de linha Linux/Mac em vez de Windows (gera aviso no Git).
+  **Correção:** alinhar `?v=`, adicionar `no-store` em `/compare`, enxugar o uso de `buildApiUrl` e normalizar `themes-admin.html` para `CRLF`.
+
+- [ ] **A11 (Baixo) — Testes automáticos do servidor ainda não testam as partes mais perigosas:**
+  Os 10 testes novos só conferem "qual pasta o servidor escolhe", sem testar bloqueio do `default.yaml`, limpeza ao excluir ou nomes maliciosos.
+  **Correção:** adicionar testes automáticos pros comportamentos críticos do servidor.
+
+### Parte B — Problemas que já existiam antes
+
+- [ ] **B1 (Crítico) — Brecha de segurança no nome do tema no Windows (no servidor):**
+  O servidor bloqueia nomes com `..`, `/` ou `\`, mas no Windows existe um truque: um nome começando com letra de disco, tipo `C:arquivo.yaml`, faz o Windows ignorar a pasta de temas e ir direto pra pasta onde o programa está rodando. Isso deixa ler, gravar ou apagar arquivos `.yaml` fora da pasta de temas — e até driblar a trava do `default.yaml`.
+  **Correção:** proibir dois-pontos (`:`), nomes começando com ponto e qualquer coisa que não seja um nome de arquivo simples.
+
+- [ ] **B2 (Crítico) — A tela principal nova (`public_new/index.html`) vai quebrar no celular/tablet quando sair de `/new/` pra `/`:**
+  No início do `index.html` novo, a regra diz: *"se não for `localhost` (ou app Tauri), busque tudo dentro de `/new/`"*. Quando a UI nova virar a principal na raiz `/`, qualquer celular/tablet no IP da rede (`192.168.x.x:4000/`) ou no Tailscale vai buscar tudo em `/new/` e **nada vai carregar** (`tests.html` também tem `/new/` fixo).
+  **Correção:** só usar `/new/` quando o endereço aberto realmente começar com `/new/`; caso contrário, carregar da própria raiz.
+
+- [ ] **B3 (Alto) — No app desktop (Tauri), trocar de mesa mantém o tema da mesa antiga:**
+  Ao abrir na Mesa A (Tema A) e depois trocar pra Mesa B (Tema B), o motor de temas acha que "já carregou um tema do servidor antes" e não busca o tema da Mesa B.
+  **Correção:** guardar qual endereço de servidor carregou o último tema; se o endereço mudar, buscar o tema novo.
+
+- [ ] **B4 (Alto) — O Ninja Sync tem um `default.yaml` velho na nuvem que pode esmagar o `default.yaml` novo:**
+  O arquivo `data/shared/themes/default.yaml` é de setembro e não tem as seções mais novas da interface. Como o Ninja Sync inclui o `default.yaml` na sincronização, clicar em "Baixar da nuvem para o local" pode sobrescrever o `default.yaml` local com esse arquivo velho — destruindo o visual da UI após migrar `/new/` → `/`.
+  **Correção:** fazer o Ninja Sync ignorar o `default.yaml` (sincronizar apenas temas customizados criados pelo usuário).
+
+- [ ] **B5 (Médio) — Excluir o tema que está em uso não muda o visual da tela na hora:**
+  O servidor volta o tema ativo pro `default.yaml`, mas a tela continua pintada com o tema apagado até você recarregar a página manualmente.
+  **Correção:** se o tema excluído era o ativo, mandar o motor de temas recarregar o `default.yaml` na hora (e no servidor normalizar `.yaml` ao comparar).
+
+- [ ] **B6 (Médio) — Tailscale HTTPS (sem `:4000`) ainda confunde outras partes do sistema:**
+  Quando o acesso é via `https://pcmaria...` (porta padrão 443 implícita), o `host_manager.js` inventa `:4000` no final, quebrando requisições. Nos módulos de tema isso já foi contornado, mas outros módulos que usam `window.apiFetch` no navegador ainda ficam expostos.
+  **Correção:** não adicionar `:4000` quando a URL atual vier sem porta explícita.
+
+### O que já está muito bom
+
+- Compila limpo (`cargo check`) e todos os **83/83** testes do servidor passam.
+- Se `public_new/` sumir no futuro, o servidor não recria pasta fantasma e usa `public/themes/` normalmente.
+- Acabou a briga antiga entre `ThemeManager` e `ThemeEditor` (ambos agora falam com `public/themes/`).
+- `themes-admin.html` não quebra mais ao abrir por falta de `window.apiFetch`.
+- Módulos de tema já funcionam no Tailscale HTTPS e em multi-host no navegador sem vazar pro host errado.
+- Retrocompatibilidade do `ensureLoaded()` com servidores anteriores a `58434f7` funciona sem quebrar a tela.
+- Fila de pedidos simultâneos, falha 500 transitória e live preview no editor passaram sólidos nos testes de estresse.
+
+---
+
+## 7. Plano de Implementação em Etapas
+
+> Execução controlada **uma etapa por vez**, somente após autorização explícita do usuário. Nenhuma etapa deve matar/reiniciar o `server_rust.exe` ou rodar `cargo build --release` sem pedido explícito.
+
+### Etapa 1 — Críticos para fazer push sem quebrar nada
+
+Objetivo: eliminar riscos de segurança, perda/corrupção do `default.yaml`, temas zumbis e a incompatibilidade imediata do app Tauri com o `server_rust.exe` que já está rodando hoje.
+
+- [ ] **B1** (`server_rust/src/api/themes.rs`) — Blindar `sanitize_filename` contra prefixo de drive no Windows (`C:...`), `:`, caracteres de controle, nomes começando com `.` e extensão `.YAML`/`.YML` case-insensitive.
+- [ ] **A1** (`server_rust/src/api/themes.rs`) — Bloquear sempre `is_default_theme(&filename)` com `403 FORBIDDEN` em `save_theme` e manter `resolve_save_dir_from_root` apontando apenas para `public/themes/`.
+- [ ] **A3** (`server_rust/src/api/themes.rs`) — Em `delete_theme`, remover também a cópia residual em `public_new/themes/` (se a pasta existir).
+- [ ] **B4** (`server_rust/src/api/themes.rs`) — Excluir `is_default_theme(name)` de `sync_themes_if_enabled`, `compare_themes` e `set_sync_direction` para nunca sobrescrever o `default.yaml` do sistema com o arquivo antigo de `data/shared/themes/`.
+- [ ] **A4** (`public_new/modules/services/theme-engine.js`) — No fallback de `_fetchThemeContent` quando `_isTauri()` for `true`, tentar `_apiFetch('/new/themes/default.yaml?t=' + Date.now(), { cache: 'no-store' })` antes do bundle local `'themes/default.yaml'`, garantindo compatibilidade com o binário `58434f7`/`721e761`.
+- [ ] **Verificação da Etapa 1:** `cargo check`, `cargo test --bin server_rust` (incluindo testes diretos de `sanitize_filename`, Regra 3.5, `delete_theme` residual e exclusão de `default.yaml` no sync) + testes adversariais `node -` com `vm` para o fluxo Tauri/Web de `fetchThemeContent('default.yaml')`.
+
+> **Nota sobre migração futura:** `A2` e `B2` (remoção de `/new/` hardcoded em `themes-admin.html`, `index.html` e `tests.html`) não quebram nada *enquanto `/new/` existir*, por isso estão na Etapa 2. Se quiser já deixar o projeto 100% pronto pra virar raiz `/` antes mesmo do push, eles são edições de poucas linhas e podem ser antecipados.
+
+### Etapa 2 — Importantes, mas que não quebram o uso imediato
+
+Objetivo: deixar o sistema pronto para a migração futura `/new/` → `/`, mais resiliente a quedas de rede/proxy e sem pequenos bugs de UX no dia a dia.
+
+- [ ] **A2** (`public_new/themes-admin.html`) — Remover `<base href="/new/" />` hardcoded (ou usar `./` quando fora de `/new/`).
+- [ ] **B2** (`public_new/index.html`, `public_new/tests.html`) — Trocar regra de `baseHref` no `index.html` para depender da rota atual (`/new/` vs `./`) e remover `<base href="/new/" />` fixo de `tests.html`.
+- [ ] **A5** (`public_new/modules/services/theme-engine.js`) — Rejeitar texto vazio/whitespace (`trim().length === 0`) em `fetchThemeContent` tanto na resposta JSON quanto no fallback local `r.text()`.
+- [ ] **A6** (`public_new/modules/services/theme-engine.js`) — Remover `&& !ThemeEngine.isLoaded()` do listener `visibilitychange` para retentar sincronizar com o servidor após fallback local no boot.
+- [ ] **A7** (`public_new/modules/services/theme-manager.js`, `public_new/modules/components/theme-editor.js`) — Proteger os 4 `res.json()` de erro com `.catch(function () { return {}; })` e fallback de mensagem contendo `res.status`.
+- [ ] **B3** (`public_new/modules/services/theme-engine.js`) — Invalidar `_loadedFromServer` no Tauri quando a base HTTP do host ativo mudar (Host A → Host B).
+- [ ] **B5** (`public_new/modules/services/theme-manager.js`, `server_rust/src/api/themes.rs`) — Chamar `ThemeEngine.ensureLoaded({ force: true })` ao excluir o tema ativo e normalizar `config.active_theme` com `sanitize_filename` no reset do backend.
+- [ ] **B6** (`public_new/modules/services/host_manager.js`) — Preservar porta implícita quando `location.port` vier vazio em origem HTTP/HTTPS padrão (Tailscale HTTPS 443), evitando injetar `:4000`.
+- [ ] **Verificação da Etapa 2:** testes adversariais `node -` com `vm` cobrindo T3 (visibilitychange), T4 (troca de host no Tauri), T8 (Tailscale HTTPS 443 em `HostManager`/`ConnectionService`), T9/T21 (whitespace), T11 (502 HTML), T12 (rota futura `/` em IP LAN) e T18 (exclusão do tema ativo) + `cargo check` e `cargo test --bin server_rust`.
+
+### Etapa 3 — Outros (polish, limpeza, performance menor e cobertura extra)
+
+Objetivo: eliminar dívida técnica menor, evitar leituras duplicadas e ampliar a rede de proteção dos testes.
+
+- [ ] **A8** (`public_new/modules/services/theme-engine.js`) — Capturar `queuedSeq = _applySeq` ao enfileirar em `_ensureLoaded` e abortar o retry se `_applySeq !== queuedSeq`.
+- [ ] **A9** (`server_rust/src/api/themes.rs`) — Usar `read_theme_from_dirs` diretamente em `get_theme()` e remover `resolve_theme_file` para eliminar leitura dupla em disco.
+- [ ] **A10** (`public_new/tests.html`, `public_new/themes-admin.html`, `public_new/modules/services/theme-manager.js`, `public_new/modules/services/theme-engine.js`) — Adicionar `?v=` nos scripts pendentes (`theme-manager.js?v=1` em `tests.html`, `confirm-modal.js?v=2` em `themes-admin.html`), `{ cache: 'no-store' }` em `/api/themes/compare`, remover `_buildApiUrl` desnecessário em `loadThemeList()` (e da API pública se sem uso) e normalizar `themes-admin.html` para `CRLF`.
+- [ ] **A11** (`server_rust/src/api/themes.rs`) — Completar cobertura unitária restante dos handlers HTTP (`save_default_admin`, payloads JSON de `get_theme`/`get_active_theme`, casos de borda de nomes e caminhos).
+- [ ] **Verificação da Etapa 3:** `cargo check`, `cargo test --bin server_rust`, teste adversarial T7b no `node -` com `vm` e checagem de finais de linha/`git diff --check`.
+
