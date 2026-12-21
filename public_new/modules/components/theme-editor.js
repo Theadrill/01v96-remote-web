@@ -8,6 +8,9 @@ var ThemeEditor = (function () {
     var _rawYaml = '';
     var _parsedData = {};
     var _sectionComments = {};
+    var _headerBlock = [];
+    var _sectionCommentBlocks = {};
+    var _originalEol = '\n';
     var _isReadOnly = false;
     var _adminMode = false;
 
@@ -91,10 +94,13 @@ var ThemeEditor = (function () {
         }
     }
 
-    // Parser data-driven: extrai chaves + comentários de cada seção
+    // Parser data-driven: extrai chaves + comentários de cada seção e preserva blocos brutos p/ salvamento
     function _parseYamlWithComments(yamlText) {
         _parsedData = {};
         _sectionComments = {};
+        _headerBlock = [];
+        _sectionCommentBlocks = {};
+        _originalEol = (yamlText.indexOf('\r\n') !== -1) ? '\r\n' : '\n';
 
         if (typeof jsyaml !== 'undefined') {
             try {
@@ -104,9 +110,9 @@ var ThemeEditor = (function () {
             }
         }
 
-        var lines = yamlText.split('\n');
+        var lines = yamlText.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
 
-        // Se houver a marcação ENDOFDESCRIPTION ou ENDOFHEADER, ignora todo o bloco anterior
+        // Se houver a marcação ENDOFDESCRIPTION ou ENDOFHEADER, preserva todo o bloco anterior verbatim
         var headerEndLine = -1;
         for (var h = 0; h < lines.length; h++) {
             if (lines[h].includes('ENDOFDESCRIPTION') || lines[h].includes('ENDOFHEADER')) {
@@ -115,13 +121,24 @@ var ThemeEditor = (function () {
             }
         }
 
-        var startLine = (headerEndLine >= 0) ? headerEndLine + 1 : 0;
+        var startLine = 0;
+        if (headerEndLine >= 0) {
+            startLine = headerEndLine + 1;
+            while (startLine < lines.length && lines[startLine].trim() === '') {
+                startLine++;
+            }
+            _headerBlock = lines.slice(0, startLine);
+        }
+
         var currentComments = [];
+        var pendingRawBlock = [];
 
         for (var i = startLine; i < lines.length; i++) {
-            var line = lines[i].trim();
+            var rawLine = lines[i];
+            var line = rawLine.trim();
 
             if (line.startsWith('#')) {
+                pendingRawBlock.push(rawLine);
                 if (line.includes('════') || line.includes('ENDOFDESCRIPTION') || line.includes('ENDOFHEADER')) {
                     currentComments = [];
                     continue;
@@ -134,16 +151,41 @@ var ThemeEditor = (function () {
                 if (commentText) {
                     currentComments.push(commentText);
                 }
-            } else if (line.endsWith(':') && !line.startsWith('-') && !line.includes(' ')) {
-                var sectionKey = line.slice(0, -1).trim();
+            } else if (line === '') {
+                pendingRawBlock.push(rawLine);
+            } else if (!/^\s/.test(rawLine) && /^([A-Za-z0-9_-]+):(?:\s*(?:#.*)?)?$/.test(rawLine)) {
+                var sectionKey = rawLine.match(/^([A-Za-z0-9_-]+):/)[1];
+                if (pendingRawBlock.length > 0) {
+                    _sectionCommentBlocks[sectionKey] = pendingRawBlock.slice();
+                }
                 if (currentComments.length > 0) {
                     _sectionComments[sectionKey] = currentComments.join(' — ');
                 }
                 currentComments = [];
-            } else if (line !== '') {
+                pendingRawBlock = [];
+            } else {
                 currentComments = [];
+                pendingRawBlock = [];
             }
         }
+    }
+
+    function _dumpYamlPreservingComments(data) {
+        var dumped = jsyaml.dump(data).replace(/\r\n/g, '\n');
+        var hadTrailingNewline = dumped.endsWith('\n');
+        var dumpedLines = hadTrailingNewline ? dumped.slice(0, -1).split('\n') : dumped.split('\n');
+        var out = _headerBlock.slice();
+
+        for (var i = 0; i < dumpedLines.length; i++) {
+            var line = dumpedLines[i];
+            var match = line.match(/^([A-Za-z0-9_-]+):(?:\s|$)/);
+            if (match && Object.prototype.hasOwnProperty.call(_sectionCommentBlocks, match[1])) {
+                out = out.concat(_sectionCommentBlocks[match[1]]);
+            }
+            out.push(line);
+        }
+
+        return out.join(_originalEol) + (hadTrailingNewline ? _originalEol : '');
     }
 
     function _snakeToTitleCase(str) {
@@ -398,7 +440,7 @@ var ThemeEditor = (function () {
         }
 
         try {
-            var yamlString = jsyaml.dump(_parsedData);
+            var yamlString = _dumpYamlPreservingComments(_parsedData);
 
             // Validação de sintaxe
             jsyaml.load(yamlString);
@@ -415,6 +457,8 @@ var ThemeEditor = (function () {
                     var adminErr = await adminRes.json().catch(function () { return {}; });
                     throw new Error(adminErr.error || 'Erro ao salvar default.yaml');
                 }
+
+                _rawYaml = yamlString;
 
                 if (typeof ThemeEngine !== 'undefined' && ThemeEngine.apply) {
                     ThemeEngine.apply(yamlString);
@@ -438,6 +482,8 @@ var ThemeEditor = (function () {
                 var err = await res.json();
                 throw new Error(err.error || 'Erro ao salvar tema');
             }
+
+            _rawYaml = yamlString;
 
             if (typeof ThemeEngine !== 'undefined' && ThemeEngine.apply) {
                 ThemeEngine.apply(yamlString);
