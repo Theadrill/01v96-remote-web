@@ -11,18 +11,35 @@ var ThemeEditor = (function () {
     var _isReadOnly = false;
     var _adminMode = false;
 
-    function _getThemeSource() {
-        return window.location.pathname.startsWith('/new') ? 'public_new' : 'public';
+    function _apiFetch(url, init) {
+        if (typeof ThemeEngine !== 'undefined' && typeof ThemeEngine.apiFetch === 'function') {
+            return ThemeEngine.apiFetch(url, init);
+        }
+        return fetch(url, init);
+    }
+
+    function _isDefaultTheme(name) {
+        if (typeof ThemeEngine !== 'undefined' && typeof ThemeEngine.isDefaultTheme === 'function') {
+            return ThemeEngine.isDefaultTheme(name);
+        }
+        var lower = String(name || '').trim().toLowerCase();
+        return !lower || lower === 'default' || lower === 'default.yaml' || lower === 'default.yml';
+    }
+
+    async function _fetchThemeContent(themeName) {
+        if (typeof ThemeEngine !== 'undefined' && typeof ThemeEngine.fetchThemeContent === 'function') {
+            return ThemeEngine.fetchThemeContent(themeName);
+        }
+        var res = await _apiFetch('/api/themes/' + encodeURIComponent(themeName), { cache: 'no-store' });
+        if (!res || !res.ok) throw new Error('Falha ao carregar tema');
+        var data = await res.json();
+        return (data && data.content) || '';
     }
 
     function open(themeName, options) {
         _currentThemeName = themeName || 'default.yaml';
         _adminMode = (options && options.adminMode) ? true : false;
-        _isReadOnly = _adminMode ? false : (
-            _currentThemeName.toLowerCase() === 'default' ||
-            _currentThemeName.toLowerCase() === 'default.yaml' ||
-            _currentThemeName.toLowerCase() === 'default.yml'
-        );
+        _isReadOnly = _adminMode ? false : _isDefaultTheme(_currentThemeName);
 
         var modal = document.getElementById('themeEditorModal');
         if (!modal) return;
@@ -63,11 +80,7 @@ var ThemeEditor = (function () {
         }
 
         try {
-            var res = await window.apiFetch('/api/themes/' + encodeURIComponent(themeName) + '?source=' + _getThemeSource());
-            if (!res.ok) throw new Error('Falha ao carregar tema');
-            var data = await res.json();
-
-            _rawYaml = data.content || '';
+            _rawYaml = (await _fetchThemeContent(themeName)) || '';
             _parseYamlWithComments(_rawYaml);
             renderSections();
         } catch (e) {
@@ -392,7 +405,7 @@ var ThemeEditor = (function () {
 
             if (_adminMode) {
                 // Modo admin: salva o default.yaml diretamente no servidor
-                var adminRes = await window.apiFetch('/api/themes/default/admin-save', {
+                var adminRes = await _apiFetch('/api/themes/default/admin-save', {
                     method: 'POST',
                     headers: { 'Content-Type': 'text/plain' },
                     body: yamlString
@@ -415,7 +428,7 @@ var ThemeEditor = (function () {
                 return;
             }
 
-            var res = await window.apiFetch('/api/themes/' + encodeURIComponent(_currentThemeName) + '?source=' + _getThemeSource(), {
+            var res = await _apiFetch('/api/themes/' + encodeURIComponent(_currentThemeName), {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ content: yamlString })

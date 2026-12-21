@@ -8,6 +8,38 @@ var ThemeManager = (function () {
     var _ninjaSync = false;
     var _themes = [];
 
+    function _apiFetch(url, init) {
+        if (typeof ThemeEngine !== 'undefined' && typeof ThemeEngine.apiFetch === 'function') {
+            return ThemeEngine.apiFetch(url, init);
+        }
+        return fetch(url, init);
+    }
+
+    function _buildApiUrl(path) {
+        if (typeof ThemeEngine !== 'undefined' && typeof ThemeEngine.buildApiUrl === 'function') {
+            return ThemeEngine.buildApiUrl(path);
+        }
+        return path;
+    }
+
+    function _isDefaultTheme(name) {
+        if (typeof ThemeEngine !== 'undefined' && typeof ThemeEngine.isDefaultTheme === 'function') {
+            return ThemeEngine.isDefaultTheme(name);
+        }
+        var lower = String(name || '').trim().toLowerCase();
+        return !lower || lower === 'default' || lower === 'default.yaml' || lower === 'default.yml';
+    }
+
+    async function _fetchThemeContent(themeName) {
+        if (typeof ThemeEngine !== 'undefined' && typeof ThemeEngine.fetchThemeContent === 'function') {
+            return ThemeEngine.fetchThemeContent(themeName);
+        }
+        var res = await _apiFetch(_buildApiUrl('/api/themes/' + encodeURIComponent(themeName)), { cache: 'no-store' });
+        if (!res || !res.ok) throw new Error('Falha ao obter tema');
+        var data = await res.json();
+        return (data && data.content) || '';
+    }
+
     function openModal() {
         var modal = document.getElementById('themeManagerModal');
         if (!modal) return;
@@ -28,7 +60,7 @@ var ThemeManager = (function () {
 
         try {
             // Carregar tema ativo e status do Ninja Sync
-            var activeRes = await window.apiFetch('/api/themes/active');
+            var activeRes = await _apiFetch(_buildApiUrl('/api/themes/active'), { cache: 'no-store' });
             if (activeRes.ok) {
                 var activeData = await activeRes.json();
                 _activeTheme = activeData.active_theme || 'default.yaml';
@@ -39,7 +71,7 @@ var ThemeManager = (function () {
             }
 
             // Carregar lista de temas
-            var listRes = await window.apiFetch('/api/themes');
+            var listRes = await _apiFetch('/api/themes', { cache: 'no-store' });
             if (listRes.ok) {
                 _themes = await listRes.json();
                 renderThemeList();
@@ -65,7 +97,7 @@ var ThemeManager = (function () {
 
         var html = _themes.map(function (theme) {
             var isAct = theme.is_active || theme.name === _activeTheme || theme.name + '.yaml' === _activeTheme;
-            var isDef = theme.is_default || theme.name === 'default.yaml' || theme.name === 'default';
+            var isDef = theme.is_default || _isDefaultTheme(theme.name);
 
             var cardClass = 'theme-card' + (isAct ? ' theme-card-active' : '');
             var badgeHTML = '';
@@ -108,7 +140,7 @@ var ThemeManager = (function () {
 
     async function applyTheme(themeName) {
         try {
-            var res = await window.apiFetch('/api/themes/active', {
+            var res = await _apiFetch('/api/themes/active', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ active_theme: themeName })
@@ -116,12 +148,13 @@ var ThemeManager = (function () {
 
             if (!res.ok) throw new Error('Erro ao definir tema ativo');
 
-            // Recarregar o conteúdo do tema para aplicar instantaneamente
-            var themeRes = await window.apiFetch('/api/themes/' + encodeURIComponent(themeName));
-            if (themeRes.ok) {
-                var data = await themeRes.json();
-                if (data && data.content && typeof ThemeEngine !== 'undefined' && ThemeEngine.apply) {
-                    ThemeEngine.apply(data.content);
+            // Recarregar o conteúdo do tema ativo para aplicar instantaneamente
+            if (typeof ThemeEngine !== 'undefined' && ThemeEngine.ensureLoaded) {
+                await ThemeEngine.ensureLoaded({ force: true });
+            } else if (typeof ThemeEngine !== 'undefined' && ThemeEngine.apply) {
+                var content = await _fetchThemeContent(themeName);
+                if (content) {
+                    ThemeEngine.apply(content);
                 }
             }
 
@@ -174,18 +207,18 @@ var ThemeManager = (function () {
 
         try {
             // Obter tema padrão como base
-            var defaultRes = await window.apiFetch('/api/themes/default.yaml');
             var baseContent = '';
-            if (defaultRes.ok) {
-                var defData = await defaultRes.json();
-                baseContent = defData.content || '';
+            try {
+                baseContent = await _fetchThemeContent('default.yaml');
+            } catch (err) {
+                console.warn('[ThemeManager] Falha ao obter default.yaml base:', err);
             }
 
             if (!baseContent) {
                 baseContent = '# Novo Tema Customizado\nglobal:\n  bg_overlay: "rgba(0,0,0,0.7)"\n';
             }
 
-            var saveRes = await window.apiFetch('/api/themes/' + encodeURIComponent(cleanName), {
+            var saveRes = await _apiFetch('/api/themes/' + encodeURIComponent(cleanName), {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ content: baseContent })
@@ -235,14 +268,13 @@ var ThemeManager = (function () {
         }
 
         try {
-            var origRes = await window.apiFetch('/api/themes/' + encodeURIComponent(themeName));
-            if (!origRes.ok) throw new Error('Erro ao obter conteúdo do tema de origem');
-            var origData = await origRes.json();
+            var origContent = await _fetchThemeContent(themeName);
+            if (!origContent) throw new Error('Erro ao obter conteúdo do tema de origem');
 
-            var saveRes = await window.apiFetch('/api/themes/' + encodeURIComponent(cleanName), {
+            var saveRes = await _apiFetch('/api/themes/' + encodeURIComponent(cleanName), {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ content: origData.content })
+                body: JSON.stringify({ content: origContent })
             });
 
             if (!saveRes.ok) {
@@ -272,7 +304,7 @@ var ThemeManager = (function () {
         if (!confirm) return;
 
         try {
-            var res = await window.apiFetch('/api/themes/' + encodeURIComponent(themeName), {
+            var res = await _apiFetch('/api/themes/' + encodeURIComponent(themeName), {
                 method: 'DELETE'
             });
 
@@ -310,7 +342,7 @@ var ThemeManager = (function () {
             }
 
             try {
-                var res = await window.apiFetch('/api/themes/active', {
+                var res = await _apiFetch('/api/themes/active', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ ninja_sync_themes: false })
@@ -329,7 +361,7 @@ var ThemeManager = (function () {
 
         // Ativação: Verificar se há diferenças/conflitos entre temas locais e nuvem
         try {
-            var compareRes = await window.apiFetch('/api/themes/compare');
+            var compareRes = await _apiFetch('/api/themes/compare');
             if (!compareRes.ok) throw new Error('Erro ao comparar temas');
             var compareData = await compareRes.json();
 
@@ -350,7 +382,7 @@ var ThemeManager = (function () {
                     }
                 }
 
-                await window.apiFetch('/api/themes/sync_direction', {
+                await _apiFetch('/api/themes/sync_direction', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ direction: 'upload' })
@@ -372,7 +404,7 @@ var ThemeManager = (function () {
                     });
 
                     if (conflictRes === 'upload' || conflictRes === 'download') {
-                        await window.apiFetch('/api/themes/sync_direction', {
+                        await _apiFetch('/api/themes/sync_direction', {
                             method: 'POST',
                             headers: { 'Content-Type': 'application/json' },
                             body: JSON.stringify({ direction: conflictRes })

@@ -8,6 +8,7 @@ var ThemeEngine = (function () {
     var _loaded = false;
     var _loadedFromServer = false;
     var _loadPromise = null;
+    var _queuedPromise = null;
     var _retryAfterCurrent = false;
     var _retryForce = false;
     var _applySeq = 0;
@@ -17,12 +18,112 @@ var ThemeEngine = (function () {
         return !lower || lower === 'default' || lower === 'default.yaml' || lower === 'default.yml';
     }
 
-    function _getApiFetch() {
-        var isTauri = typeof window !== 'undefined' && !!window.isTauriEnv;
-        if (isTauri && typeof window.apiFetch === 'function') {
-            return window.apiFetch;
+    function _isProvisionalNewRoute() {
+        if (typeof window === 'undefined' || !window.location || typeof window.location.pathname !== 'string') {
+            return false;
         }
-        return fetch;
+        var pathname = window.location.pathname;
+        return pathname === '/new' || pathname.indexOf('/new/') === 0;
+    }
+
+    function _isTauri() {
+        return typeof window !== 'undefined' && !!window.isTauriEnv;
+    }
+
+    function _getThemeSource() {
+        return (_isProvisionalNewRoute() || _isTauri()) ? 'public_new' : 'public';
+    }
+
+    function _getLocalDefaultUrl() {
+        return _isProvisionalNewRoute() ? '/new/themes/default.yaml' : 'themes/default.yaml';
+    }
+
+    function _buildApiUrl(path) {
+        if (_getThemeSource() !== 'public_new') {
+            return path;
+        }
+        return path + (path.indexOf('?') === -1 ? '?' : '&') + 'source=public_new';
+    }
+
+    function _apiFetch(url, init) {
+        if (_isTauri() && typeof window.apiFetch === 'function') {
+            return window.apiFetch(url, init);
+        }
+        return fetch(url, init);
+    }
+
+    function _fetchDefaultText(url, useApiFetch, rejectHtml) {
+        return Promise.resolve()
+            .then(function () {
+                return useApiFetch ? _apiFetch(url, { cache: 'no-store' }) : fetch(url, { cache: 'no-store' });
+            })
+            .then(function (r) {
+                if (!r || !r.ok) {
+                    throw new Error('Falha ao carregar tema local (' + (r ? r.status : 'sem resposta') + ')');
+                }
+                if (rejectHtml) {
+                    var ct = (r.headers && typeof r.headers.get === 'function')
+                        ? String(r.headers.get('content-type') || '').toLowerCase()
+                        : '';
+                    if (ct.indexOf('text/html') !== -1) {
+                        throw new Error('Resposta HTML inesperada ao carregar default.yaml');
+                    }
+                }
+                return r.text();
+            })
+            .then(function (text) {
+                if (rejectHtml && (!text || !text.trim() || text.trim().charAt(0) === '<')) {
+                    throw new Error('Conteúdo inválido ou HTML ao carregar default.yaml');
+                }
+                return text;
+            });
+    }
+
+    function _fetchDefaultFallback() {
+        var ts = Date.now();
+        var localUrl = _getLocalDefaultUrl() + '?t=' + ts;
+        if (_isTauri()) {
+            return _fetchDefaultText('/new/themes/default.yaml?t=' + ts, true, true)
+                .catch(function () {
+                    return _fetchDefaultText(localUrl, false, false);
+                });
+        }
+        return _fetchDefaultText(localUrl, false, false);
+    }
+
+    function _fetchThemeContent(themeName) {
+        var name = themeName || 'default.yaml';
+        var isDefault = _isDefaultThemeName(name);
+        var expectedSource = _getThemeSource();
+        var rawPath = '/api/themes/' + encodeURIComponent(name);
+        var url = isDefault ? _buildApiUrl(rawPath) : rawPath;
+
+        return Promise.resolve()
+            .then(function () {
+                return _apiFetch(url, { cache: 'no-store' });
+            })
+            .then(function (r) {
+                if (!r || !r.ok) {
+                    throw new Error('Falha ao carregar tema "' + name + '" (' + (r ? r.status : 'sem resposta') + ')');
+                }
+                return r.json();
+            })
+            .then(function (data) {
+                if (expectedSource === 'public_new' && isDefault && (!data || data.source !== 'public_new')) {
+                    throw new Error('Servidor sem suporte a source=public_new para default.yaml');
+                }
+                if (!data || !data.content) {
+                    throw new Error('Conteúdo do tema "' + name + '" inválido ou vazio');
+                }
+                return data.content;
+            })
+            .catch(function (err) {
+                if (!isDefault) {
+                    throw err;
+                }
+                console.warn('[ThemeEngine] Fallback local para default.yaml:', err);
+                return _fetchDefaultFallback();
+            });
     }
 
     function _applyInternal(yamlContent) {
@@ -613,19 +714,34 @@ var ThemeEngine = (function () {
         if (_loadPromise) {
             _retryAfterCurrent = true;
             if (force) _retryForce = true;
-            return _loadPromise;
+            if (!_queuedPromise) {
+                _queuedPromise = _loadPromise.then(function () {
+                    var shouldRetry = _retryAfterCurrent && (_retryForce || !_loadedFromServer);
+                    var retryForce = _retryForce;
+                    _retryAfterCurrent = false;
+                    _retryForce = false;
+                    _queuedPromise = null;
+                    if (shouldRetry) {
+                        return _ensureLoaded(retryForce ? { force: true } : undefined);
+                    }
+                    return _loaded;
+                });
+            }
+            return _queuedPromise;
+        }
+
+        if (force) {
+            _loadedFromServer = false;
         }
 
         var startSeq = _applySeq;
         var serverConfirmedDefault = false;
-        var fetchFn = _getApiFetch();
-        var basePath = (typeof window !== 'undefined' && window.location && window.location.pathname && window.location.pathname.indexOf('/new') !== -1)
-            ? '/new/themes/'
-            : 'themes/';
+        var expectedSource = _getThemeSource();
+        var activeUrl = _buildApiUrl('/api/themes/active');
 
         _loadPromise = Promise.resolve()
             .then(function () {
-                return fetchFn('/api/themes/active?source=public_new', { cache: 'no-store' });
+                return _apiFetch(activeUrl, { cache: 'no-store' });
             })
             .then(function (r) {
                 if (!r || !r.ok) {
@@ -637,7 +753,7 @@ var ThemeEngine = (function () {
                 if (_applySeq !== startSeq) {
                     return true;
                 }
-                if (data && _isDefaultThemeName(data.active_theme) && data.source !== 'public_new') {
+                if (expectedSource === 'public_new' && data && _isDefaultThemeName(data.active_theme) && data.source !== 'public_new') {
                     serverConfirmedDefault = true;
                     throw new Error('Servidor sem suporte a source=public_new para default.yaml');
                 }
@@ -650,19 +766,13 @@ var ThemeEngine = (function () {
             })
             .catch(function (e) {
                 console.warn('[ThemeEngine] Fallback para default.yaml:', e);
-                if (_applySeq !== startSeq || (_loaded && !force && !serverConfirmedDefault)) {
+                if (_applySeq !== startSeq) {
                     return true;
                 }
-                return Promise.resolve()
-                    .then(function () {
-                        return fetch(basePath + 'default.yaml?t=' + Date.now(), { cache: 'no-store' });
-                    })
-                    .then(function (r) {
-                        if (!r || !r.ok) {
-                            throw new Error('Falha ao carregar tema local (' + (r ? r.status : 'sem resposta') + ')');
-                        }
-                        return r.text();
-                    })
+                if (_loaded && !serverConfirmedDefault) {
+                    return !force;
+                }
+                return _fetchDefaultFallback()
                     .then(function (yaml) {
                         if (_applySeq !== startSeq) {
                             return true;
@@ -682,14 +792,7 @@ var ThemeEngine = (function () {
                     });
             })
             .finally(function () {
-                var shouldRetry = _retryAfterCurrent && (_retryForce || !_loadedFromServer);
-                var retryForce = _retryForce;
-                _retryAfterCurrent = false;
-                _retryForce = false;
                 _loadPromise = null;
-                if (shouldRetry) {
-                    _ensureLoaded(retryForce ? { force: true } : undefined);
-                }
             });
 
         return _loadPromise;
@@ -698,7 +801,12 @@ var ThemeEngine = (function () {
     return {
         apply: _apply,
         ensureLoaded: _ensureLoaded,
-        isLoaded: function () { return _loaded; }
+        isLoaded: function () { return _loaded; },
+        getSource: _getThemeSource,
+        isDefaultTheme: _isDefaultThemeName,
+        buildApiUrl: _buildApiUrl,
+        apiFetch: _apiFetch,
+        fetchThemeContent: _fetchThemeContent
     };
 })();
 
