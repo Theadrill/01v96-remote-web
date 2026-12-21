@@ -30,6 +30,10 @@ confirm_modal:
   btn_warning: '#ffc107'
   btn_info: '#1976d2'
   btn_secondary: '#2b2b2b'
+  btn_accent: '#7e22ce'
+  btn_disabled_bg: '#232323'
+  btn_disabled_color: '#666666'
+  btn_disabled_opacity: '0.55'
   btn_height: 44px
   btn_radius: 8px
   btn_gap: 10px
@@ -135,7 +139,7 @@ channel_strip:
     btn_solo_alert_bg: '#c0000a'
     btn_solo_alert_text: '#ffffff'
     btn_solo_alert_border: '#ff2233'
-    btn_solo_alert_glow: 'rgba(220, 0, 10, 0.8)'
+    btn_solo_alert_glow: rgba(220, 0, 10, 0.8)
     btn_pre_font_family: '"Segoe UI", Tahoma, Geneva, Verdana, sans-serif'
     btn_pre_font_weight: '800'
     btn_pre_font_size: 10px
@@ -172,6 +176,7 @@ channel_strip:
     patch_font_family: '"Segoe UI", Tahoma, Geneva, Verdana, sans-serif'
     patch_font_weight: '800'
     patch_font_size: 10px
+    patch_color: '#5cacee'
     meters_title_font_family: '"Segoe UI", Tahoma, Geneva, Verdana, sans-serif'
     meters_title_font_weight: '800'
     meters_title_font_size: 9px
@@ -247,6 +252,11 @@ channel_strip:
     card_radius: 0px
     card_on_bg: rgba(255, 69, 0, 0.08)
     header_height: 26px
+    header_action_color: '#9ca3af'
+    header_action_hover_color: '#ffffff'
+    header_action_hover_bg: rgba(255, 255, 255, 0.14)
+    header_lock_color: '#ef4444'
+    header_lock_hover_bg: rgba(239, 68, 68, 0.18)
     patch_height: 23px
     patch_min_width: 100px
     btn_on_height: 40px
@@ -274,10 +284,10 @@ channel_strip:
     header_font_size: 13px
     header_font_weight: '800'
     header_font_family: '"Segoe UI", Tahoma, Geneva, Verdana, sans-serif'
-    btn_on_height: 38px
+    btn_on_height: 44px
     btn_on_font_size: 12px
     btn_on_font_family: '"Segoe UI", Tahoma, Geneva, Verdana, sans-serif'
-    btn_solo_height: 38px
+    btn_solo_height: 53px
     btn_solo_font_size: 11px
     btn_solo_font_family: '"Segoe UI", Tahoma, Geneva, Verdana, sans-serif'
     btn_pre_height: 38px
@@ -294,13 +304,15 @@ channel_strip:
     macro_reset_btn_height: 28px
     macro_reset_font_size: 12px
     macro_reset_font_family: '"Segoe UI", Tahoma, Geneva, Verdana, sans-serif'
-    db_font_size: 18px
+    db_font_size: 20px
     db_font_family: '"Segoe UI", Tahoma, Geneva, Verdana, sans-serif'
+    patch_font_size: 18px
+    patch_font_family: '"Segoe UI", Tahoma, Geneva, Verdana, sans-serif'
     name_display_font_size: 13px
     name_display_font_family: '"Segoe UI", Tahoma, Geneva, Verdana, sans-serif'
     scale_font_size: 10px
     scale_font_family: '"Segoe UI", Tahoma, Geneva, Verdana, sans-serif'
-    db_text_stroke: '1px #000000'
+    db_text_stroke: '0px #2b2a2aff'
     macro_big_nudge_font_size: 28px
     fader_thumb_width: 58px
     fader_thumb_height: 48px
@@ -308,7 +320,8 @@ channel_strip:
     meter_gradient_top: '#ff0000'
     meter_gradient_mid: '#ff0000'
     meter_gradient_low: '#c1d707'
-    meter_gradient_base: '#00ff0066'
+    meter_gradient_very_low: '#00ff0066'
+    meter_gradient_base: '#03251c'
 # Visão principal — espaçamento entre faders, separadores de grupo e modo mobile
 main_view:
   faders_gap: 0px
@@ -344,6 +357,27 @@ channel_setup:
   mini_fader_border: '#262936'
   mini_fader_width: 85px
   mobile_mini_fader_width: 118px
+# Sidebar — cores dos botões da barra lateral
+sidebar:
+  outs_btn_color: '#ffffff'
+  outs_btn_bg: '#208637'
+  outs_btn_border: '#2aa546'
+# Sidebar Handheld (Steam Deck, ROG Ally, Legion Go, etc.)
+sidebar_handheld:
+  width: 145px
+  dock_btn_font_size: 13.5px
+  dock_btn_height: 50px
+  scn_font_size: 15px
+  scene_info_font_size: 12px
+  macros_font_size: 14px
+# Splash / Login — indicador de conexão e mensagens
+splash:
+  spinner_color: '#5cacee'
+  spinner_track: rgba(92, 172, 238, 0.2)
+  spinner_offline_color: '#ff6b6b'
+  spinner_offline_track: rgba(255, 107, 107, 0.25)
+  error_color: '#ff6b6b'
+  help_color: '#888888'
 # Balões de aviso e status (OverlayInfo) — cores por tipo, borda, tipografia e estado de reconexão
 overlay_info:
   bg_color: '#000000'
@@ -354,7 +388,8 @@ overlay_info:
   font_size: 13px
   font_weight: '700'
   letter_spacing: 1px
-  top_offset: 25px
+  top_offset: 15vh
+  bg_alpha: '0.6'
   z_index: '10002'
   shadow: none
   sync_color: '#00ff00'

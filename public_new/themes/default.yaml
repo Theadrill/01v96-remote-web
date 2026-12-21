@@ -139,7 +139,7 @@ channel_strip:
     btn_solo_alert_bg: '#c0000a'
     btn_solo_alert_text: '#ffffff'
     btn_solo_alert_border: '#ff2233'
-    btn_solo_alert_glow: 'rgba(220, 0, 10, 0.8)'
+    btn_solo_alert_glow: rgba(220, 0, 10, 0.8)
     btn_pre_font_family: '"Segoe UI", Tahoma, Geneva, Verdana, sans-serif'
     btn_pre_font_weight: '800'
     btn_pre_font_size: 10px
@@ -373,9 +373,9 @@ sidebar_handheld:
 # Splash / Login — indicador de conexão e mensagens
 splash:
   spinner_color: '#5cacee'
-  spinner_track: 'rgba(92, 172, 238, 0.2)'
+  spinner_track: rgba(92, 172, 238, 0.2)
   spinner_offline_color: '#ff6b6b'
-  spinner_offline_track: 'rgba(255, 107, 107, 0.25)'
+  spinner_offline_track: rgba(255, 107, 107, 0.25)
   error_color: '#ff6b6b'
   help_color: '#888888'
 # Balões de aviso e status (OverlayInfo) — cores por tipo, borda, tipografia e estado de reconexão
