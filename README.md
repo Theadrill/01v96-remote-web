@@ -216,6 +216,7 @@ O servidor legado em Node.js continua funcional para testes básicos, mas possui
 - [x] Área de Patch nos Channel Strips Desktop (Etapa 2)
 - [ ] Fallback para Navegadores Antigos (Legacy Browser Compatibility)
 - [ ] Botão de Delay
+  - [ ] Sincronizar Sample Rate ativo (`fs` — `44.1 / 48 / 88.2 / 96 kHz`, via `kSetupDIOParam/kDIOWcMaster` `[13, 3, 35, 0]`) para converter `samples ↔ ms` corretamente no frontend (a 01V96 armazena Delay Time em samples reais do `fs` ativo, não fixo em 48 kHz; ver `docs/mapeamento_de_comandos.md`)
 - [x] Posição e Ponto de Inserção nos Auxiliares
   - [x] Fazer faders congelarem quando mode = FIXED
   - [x] Emitir confirm modal quando alternar de VARIABLE <-> FIXED
@@ -228,14 +229,14 @@ O servidor legado em Node.js continua funcional para testes básicos, mas possui
 
 - [ ] Criar `MeterBus` como módulo ES (`import/export`) — pub/sub central de níveis de áudio por frame
 - [ ] Refatorar `socket.js`: substituir `querySelector` global + `buildMeterCache` por `MeterBus.frame()`
-- [ ] Criar `<channel-strip>` Custom Element (Light DOM de alta performance)
-- [ ] Implementar sistema de Temas YAML via CSS Custom Properties no `:root`
+- [x] Criar `<channel-strip>` Custom Element (Light DOM de alta performance) *(implementado como classe modular `ChannelStrip` em `channel_strip.js` com cache DOM O(1))*
+- [x] Implementar sistema de Temas YAML via CSS Custom Properties no `:root`
 - [ ] Migrar todos os scripts para ES Modules nativos (`type="module"`, zero globals implícitas)
-- [ ] Implementar presets declarativos: `mainInput`, `master`, `output`, `auxSend`, `mixMatrix`, `mini`
-- [ ] Migrar tela de Auxiliares e Sends (`auxs_sends.js`) para Custom Elements (piloto)
-- [ ] Migrar tela Principal Desktop (Inputs 1-32, ST IN, Mix, Bus, Master)
-- [ ] Migrar Mini-Faders nos Modais (EQ, Dynamics, FX, Routing)
-- [ ] Implementar renderer Mobile (`<channel-strip>` layout mobile)
+- [x] Implementar presets declarativos: `mainInput`, `master`, `output`, `auxSend`, `mixMatrix`, `mini` *(via `config.type` declarativo em `ChannelStrip`: `input`/`input_paired`, `st_in`, `mix`/`bus`, `master`, `aux_send`, `macro`/`macro_aux`)*
+- [x] Migrar tela de Auxiliares e Sends (`auxs_sends.js`) para Custom Elements (piloto) *(via `ChannelStrip`, incluindo Volume Geral)*
+- [x] Migrar tela Principal Desktop (Inputs 1-32, ST IN, Mix, Bus, Master) *(`main_view.js` + `outs_view.js`)*
+- [x] Migrar Mini-Faders nos Modais (EQ, Dynamics, FX, Routing) *(`channel_setup_core.js` via `ChannelStrip`)*
+- [x] Implementar renderer Mobile (`<channel-strip>` layout mobile) *(`ChannelStrip._buildMobileHTML()` + `layout: 'mobile'`)*
 - [ ] Validar `/new` em produção com técnico de confiança antes de promover a padrão
 - [ ] Promover `public_new/` a padrão (`/`) e arquivar `public/` como legado
 
