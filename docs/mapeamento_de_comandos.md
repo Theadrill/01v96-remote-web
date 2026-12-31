@@ -786,4 +786,4 @@ Exemplo de fluxo para rotear CH1 INSERT OUT (1F) para SLOT 1 (05 00 00) que ante
   - `Converter::On` para `*Delay/*DelayOn`
   - `Converter::Signed` (28 bits completos) para `kInDelayMix`, `kInDelayFBGain`, `kInDelayTime` e `*Delay/kOutDelayTime`
 - No parser (`protocol::parse_message`), `delay::parse_delay_message` trata `section == 127, group == 1, data_bytes.len() == 4` para os elementos `33` (`0x21` Input), `61` (`0x3D` AUX), `47` (`0x2F` BUS) e `83` (`0x53` Stereo/Master).
-- No Master (`kStereoDelay/*`): `ch = 0` (ou global `52`) controla Master L (`on`) e `ch = 1` (ou `53`) controla Master R (`onR`); alterações de `kOutDelayTime` atualizam L e R juntos.
+- No Master (`kStereoDelay/*`): `ch = 0` (ou global `52`) controla Master L (`on`) e `ch = 1` controla Master R (`onR`); alterações de `kOutDelayTime` atualizam L e R juntos.

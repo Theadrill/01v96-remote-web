@@ -3248,6 +3248,11 @@ async fn execute_control_command(
     {
         return;
     }
+    let channel = if crate::midi::delay::is_delay(msg_type) {
+        crate::midi::delay::canonical_channel(msg_type, channel)
+    } else {
+        channel
+    };
     let value = crate::midi::delay::clamp_value(msg_type, value);
     // Posição global de medidores (0D 03 0C): a mesa não ecoa writes, então
     // propagamos a mudança para todos os clientes manualmente.
@@ -3781,5 +3786,47 @@ mod tests {
         assert!(crate::midi::delay::build_channel_requests(60).is_empty());
         assert!(crate::midi::delay::build_aux_requests(8).is_empty());
         assert!(crate::midi::delay::build_bus_requests(8).is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_stereo_delay_control_step_enqueues_lr_time_and_individual_on() {
+        use crate::midi::delay::{CMD_STEREO_ON, CMD_STEREO_TIME};
+
+        let state = Arc::new(RwLock::new(GlobalState::new()));
+        let engine = Arc::new(Mutex::new(crate::midi::MidiEngine::new()));
+        let output = crate::midi::MidiOutput::Local(engine);
+        let sync_counter = Arc::new(crate::midi::SyncCounter::new());
+        let scheduler = Arc::new(MidiScheduler::new(10, output, sync_counter));
+
+        // Master Time envia L (ch=0) e R (ch=1) em Q0
+        let partner = apply_control_step(&state, &scheduler, CMD_STEREO_TIME, 0, 614.0).await;
+        assert_eq!(partner, None);
+        {
+            let st = scheduler.state.lock().await;
+            assert_eq!(st.q0.len(), 2);
+            assert_eq!(
+                st.q0[0],
+                vec![0xF0, 0x43, 0x10, 0x3E, 0x7F, 0x01, 0x53, 0x01, 0x00, 0x00, 0x00, 0x04, 0x66, 0xF7]
+            );
+            assert_eq!(
+                st.q0[1],
+                vec![0xF0, 0x43, 0x10, 0x3E, 0x7F, 0x01, 0x53, 0x01, 0x01, 0x00, 0x00, 0x04, 0x66, 0xF7]
+            );
+        }
+
+        // Master R On envia apenas ch=1 em Q0 e não altera Master L
+        apply_control_step(&state, &scheduler, CMD_STEREO_ON, 1, 1.0).await;
+        {
+            let st = scheduler.state.lock().await;
+            assert_eq!(st.q0.len(), 3);
+            assert_eq!(
+                st.q0[2],
+                vec![0xF0, 0x43, 0x10, 0x3E, 0x7F, 0x01, 0x53, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0xF7]
+            );
+        }
+        let g = state.read().await;
+        assert!(!g.master.delay.on);
+        assert!(g.master.delay.on_r);
+        assert_eq!(g.master.delay.time, 614.0);
     }
 }

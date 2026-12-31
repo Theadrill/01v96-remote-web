@@ -90,6 +90,17 @@ pub fn is_valid_channel_for(msg_type: &str, channel: usize) -> bool {
     }
 }
 
+/// Normaliza aliases aceitos (`0..=7` em AUX/BUS, `52` em Master L) para o mesmo
+/// ID canônico emitido pelo parser físico (`36..=43`, `44..=51`, `0`/`1`).
+pub fn canonical_channel(msg_type: &str, channel: usize) -> usize {
+    match msg_type {
+        CMD_AUX_ON | CMD_AUX_TIME if channel <= 7 => 36 + channel,
+        CMD_BUS_ON | CMD_BUS_TIME if channel <= 7 => 44 + channel,
+        CMD_STEREO_ON | CMD_STEREO_TIME if channel == 52 => 0,
+        _ => channel,
+    }
+}
+
 /// Conversor SysEx apropriado para cada comando de Input/Output Delay.
 ///
 /// `Converter::Fader` mascara apenas 10 bits (`0..=1023`), portanto tempos
@@ -586,16 +597,62 @@ mod tests {
             }
         }
 
-        // Builders e validações de canais inválidos
-        assert_eq!(build_aux_requests(0).len(), 2);
+        // Builders (bytes exatos) e validações de canais inválidos
+        assert_eq!(
+            build_aux_requests(0),
+            vec![
+                vec![0xF0, 0x43, 0x30, 0x3E, 0x7F, 0x01, 0x3D, 0x00, 0x00, 0xF7],
+                vec![0xF0, 0x43, 0x30, 0x3E, 0x7F, 0x01, 0x3D, 0x01, 0x00, 0xF7],
+            ]
+        );
         assert!(build_aux_requests(8).is_empty());
-        assert_eq!(build_bus_requests(7).len(), 2);
+        assert_eq!(
+            build_bus_requests(7),
+            vec![
+                vec![0xF0, 0x43, 0x30, 0x3E, 0x7F, 0x01, 0x2F, 0x00, 0x07, 0xF7],
+                vec![0xF0, 0x43, 0x30, 0x3E, 0x7F, 0x01, 0x2F, 0x01, 0x07, 0xF7],
+            ]
+        );
         assert!(build_bus_requests(8).is_empty());
-        assert_eq!(build_master_requests().len(), 3);
+        assert_eq!(
+            build_master_requests(),
+            vec![
+                vec![0xF0, 0x43, 0x30, 0x3E, 0x7F, 0x01, 0x53, 0x00, 0x00, 0xF7],
+                vec![0xF0, 0x43, 0x30, 0x3E, 0x7F, 0x01, 0x53, 0x00, 0x01, 0xF7],
+                vec![0xF0, 0x43, 0x30, 0x3E, 0x7F, 0x01, 0x53, 0x01, 0x00, 0xF7],
+            ]
+        );
         assert!(parse_delay_message(127, 1, AUX_DELAY_ELEMENT, 0, 8, &[0, 0, 0, 1]).is_none());
         assert!(parse_delay_message(127, 1, BUS_DELAY_ELEMENT, 0, 8, &[0, 0, 0, 1]).is_none());
         assert!(parse_delay_message(127, 1, STEREO_DELAY_ELEMENT, 0, 2, &[0, 0, 0, 1]).is_none());
         assert!(parse_delay_message(127, 1, AUX_DELAY_ELEMENT, 1, 0, &[0, 0, 1]).is_none());
+
+        // Output Delay só aceita parameters 0 (On) e 1 (Time)
+        for elem in [AUX_DELAY_ELEMENT, BUS_DELAY_ELEMENT, STEREO_DELAY_ELEMENT] {
+            let invalid_param = [
+                0xF0, 0x43, 0x10, 0x3E, 0x7F, 0x01, elem, 0x02, 0x00, 0x00, 0x00, 0x00, 0x01, 0xF7,
+            ];
+            assert!(parse_message(&invalid_param).is_none());
+        }
+
+        // Output Solo (group=3, element=47/0x2F) NÃO deve colidir com kBusDelay (group=1, element=47)
+        let bus1_solo = [
+            0xF0, 0x43, 0x10, 0x3E, 0x7F, 0x03, 0x2F, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0xF7,
+        ];
+        match parse_message(&bus1_solo).expect("parse bus solo") {
+            ParsedMidi::ControlChange {
+                msg_type,
+                channel,
+                value,
+            } => {
+                assert_eq!(msg_type, "kSetupSoloChOn/kSoloChOn");
+                assert_eq!(channel, 48);
+                assert_eq!(value, 1.0);
+            }
+            other => panic!("bus solo parsed unexpectedly: {:?}", other),
+        }
+
+        // Validação e normalização canônica de canais
         assert!(is_valid_channel_for(CMD_AUX_TIME, 36));
         assert!(!is_valid_channel_for(CMD_AUX_TIME, 44));
         assert!(is_valid_channel_for(CMD_BUS_TIME, 51));
@@ -603,5 +660,17 @@ mod tests {
         assert!(is_valid_channel_for(CMD_STEREO_ON, 52));
         assert!(is_valid_channel_for(CMD_STEREO_ON, 1));
         assert!(!is_valid_channel_for(CMD_STEREO_ON, 2));
+        assert!(!is_valid_channel_for(CMD_STEREO_ON, 53));
+
+        assert_eq!(canonical_channel(CMD_AUX_TIME, 0), 36);
+        assert_eq!(canonical_channel(CMD_AUX_ON, 7), 43);
+        assert_eq!(canonical_channel(CMD_AUX_TIME, 36), 36);
+        assert_eq!(canonical_channel(CMD_BUS_TIME, 0), 44);
+        assert_eq!(canonical_channel(CMD_BUS_ON, 7), 51);
+        assert_eq!(canonical_channel(CMD_BUS_TIME, 51), 51);
+        assert_eq!(canonical_channel(CMD_STEREO_ON, 52), 0);
+        assert_eq!(canonical_channel(CMD_STEREO_ON, 0), 0);
+        assert_eq!(canonical_channel(CMD_STEREO_ON, 1), 1);
+        assert_eq!(canonical_channel(CMD_TIME, 5), 5);
     }
 }
