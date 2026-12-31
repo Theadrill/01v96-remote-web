@@ -203,7 +203,8 @@ pub fn parse_delay_message(
             parse_output_delay_pair(CMD_BUS_ON, CMD_BUS_TIME, 44 + channel, parameter, data_bytes)
         }
         STEREO_DELAY_ELEMENT if channel <= 1 => {
-            parse_output_delay_pair(CMD_STEREO_ON, CMD_STEREO_TIME, channel, parameter, data_bytes)
+            let target_ch = if parameter == 1 { 0 } else { channel };
+            parse_output_delay_pair(CMD_STEREO_ON, CMD_STEREO_TIME, target_ch, parameter, data_bytes)
         }
         _ => None,
     }
@@ -555,7 +556,7 @@ mod tests {
                 [0xF0, 0x43, 0x10, 0x3E, 0x7F, 0x01, 0x2F, 0x00, 0x07, 0x00, 0x00, 0x00, 0x01, 0xF7],
                 51,
             ),
-            // Master L (0) e Master R (1): Time 12.8 ms (0x04 0x66 = 614) & On individual
+            // Master L (0) e Master R (1): Time 12.8 ms (0x04 0x66 = 614, normalizado para ch=0) & On individual (0/1)
             (
                 CMD_STEREO_TIME,
                 0,
@@ -570,7 +571,7 @@ mod tests {
                 614.0,
                 Converter::Signed,
                 [0xF0, 0x43, 0x10, 0x3E, 0x7F, 0x01, 0x53, 0x01, 0x01, 0x00, 0x00, 0x04, 0x66, 0xF7],
-                1,
+                0,
             ),
             (
                 CMD_STEREO_ON,

@@ -740,7 +740,7 @@ Exemplo de fluxo para rotear CH1 INSERT OUT (1F) para SLOT 1 (05 00 00) que ante
 | **ON / OFF** | `kInputDelay/kInDelayOn` | `[127, 1, 33, 0]` | `7F 01 21 00` | `0` = OFF, `1` = ON (`00 00 00 00` / `00 00 00 01`) | OFF (`0`) |
 | **Mix** | `kInputDelay/kInDelayMix` | `[127, 1, 33, 1]` | `7F 01 21 01` | Signed 28-bit (compl. 2): `-100` a `+100` (`%`) | `0%` |
 | **Feedback Gain** | `kInputDelay/kInDelayFBGain` | `[127, 1, 33, 2]` | `7F 01 21 02` | Signed 28-bit (compl. 2): `-99` a `+99` (`%`) | `0%` |
-| **Delay Time** | `kInputDelay/kInDelayTime` | `[127, 1, 33, 3]` | `7F 01 21 03` | Unsigned 28-bit em **samples @ 48 kHz** (`0.0` a `904.2 ms`, passo `0.1 ms`) | `0` (`0.0 ms`) |
+| **Delay Time** | `kInputDelay/kInDelayTime` | `[127, 1, 33, 3]` | `7F 01 21 03` | Unsigned 28-bit em **samples** do `fs` ativo (`0..43402`; `0.0` a `904.2 ms` @ 48 kHz, passo `0.1 ms`) | `0` (`0.0 ms`) |
 
 ### Conversão de Delay Time (`kInDelayTime` / `kOutDelayTime`)
 > **⚠️ PONTO DE ATENÇÃO — SAMPLE RATE ATIVO (`fs`):** A Yamaha 01V96 armazena o tempo de delay em **samples reais da frequência de amostragem ativa** (`44.1`, `48`, `88.2` ou `96 kHz`) — **não** em um divisor fixo de `48 kHz`!
@@ -773,7 +773,7 @@ Exemplo de fluxo para rotear CH1 INSERT OUT (1F) para SLOT 1 (05 00 00) que ante
 
 - **SysEx Change:** `F0 43 10 3E 7F 01 {Elem} {Param} {chIdx} {V3} {V2} {V1} {V0} F7` (14 bytes)
 - **SysEx Request:** `F0 43 30 3E 7F 01 {Elem} {Param} {chIdx} F7` (10 bytes)
-- **Escala:** idêntica ao Input Delay (unsigned 28-bit em **samples @ 48 kHz**), com teto de **`606.3 ms`** (`29102` samples). Não possuem `Mix` nem `Feedback Gain`.
+- **Escala:** idêntica ao Input Delay (unsigned 28-bit em **samples** do `fs` ativo), com teto de `29102` samples (**`606.3 ms`** @ 48 kHz). Não possuem `Mix` nem `Feedback Gain`.
 - **Pareamento / Estéreo:**
   - **AUX / BUS pareados:** `Delay Time` (`msec`) é **compartilhado** entre o par; `ON/OFF` é **individual**.
   - **MASTER LR (`0x53`):** `Delay Time` é **compartilhado** — **validado em hardware ao vivo (31/12/2026)**: enviar **apenas `chIdx = 0x00`** (`7F 01 53 01 00 ...`) move **L e R juntos** internamente na 01V96 (não é necessário enviar `chIdx = 0x01`). `ON/OFF` continua **individual** (`chIdx = 0x00` para Master L, `chIdx = 0x01` para Master R).
@@ -794,7 +794,7 @@ Exemplo de fluxo para rotear CH1 INSERT OUT (1F) para SLOT 1 (05 00 00) que ante
   - `Converter::On` para `*Delay/*DelayOn`
   - `Converter::Signed` (28 bits completos) para `kInDelayMix`, `kInDelayFBGain`, `kInDelayTime` e `*Delay/kOutDelayTime`
 - No parser (`protocol::parse_message`), `delay::parse_delay_message` trata `section == 127, group == 1, data_bytes.len() == 4` para os elementos `33` (`0x21` Input), `61` (`0x3D` AUX), `47` (`0x2F` BUS) e `83` (`0x53` Stereo/Master).
-- No Master (`kStereoDelay/*`): `ch = 0` (ou global `52`) controla Master L (`on`) e `ch = 1` controla Master R (`onR`); para `kStereoDelay/kOutDelayTime`, `canonical_channel` normaliza `0`, `1` e `52` para `0` e o servidor envia **1 único pacote SysEx** (`ch = 0`), pois a 01V96 espelha L+R internamente.
+- No Master (`kStereoDelay/*`): `ch = 0` (ou global `52`) controla Master L (`on`) e `ch = 1` controla Master R (`onR`); para `kStereoDelay/kOutDelayTime`, `canonical_channel` normaliza `0`, `1` e `52` para `0` e o servidor envia **1 único pacote SysEx** (`ch = 0`), pois a 01V96 espelha L+R internamente. No parser, `parse_delay_message` também normaliza `kStereoDelay/kOutDelayTime` físico (`ch = 1` → `0`) para que ecos da mesa batam com o `channel = 0` canônico.
 
 ### Contrato Socket.IO de Delay (Backend ↔ Frontend)
 
@@ -817,11 +817,11 @@ Exemplo de fluxo para rotear CH1 INSERT OUT (1F) para SLOT 1 (05 00 00) que ante
 | `kInputDelay/kInDelayOn` | `0..=31` | — | `0` (OFF) / `1` (ON) | `0` |
 | `kInputDelay/kInDelayMix` | `0..=31` | — | `-100..=100` (`%`) | `0` |
 | `kInputDelay/kInDelayFBGain` | `0..=31` | — | `-99..=99` (`%`) | `0` |
-| `kInputDelay/kInDelayTime` | `0..=31` | — | `0..=43402` samples (`0.0..=904.2 ms`) | `0` |
+| `kInputDelay/kInDelayTime` | `0..=31` | — | `0..=43402` samples (`0.0..=904.2 ms` @ 48 kHz) | `0` |
 | `kAUXDelay/kOutDelayOn` | `36..=43` | `0..=7` | `0` (OFF) / `1` (ON) | `0` |
-| `kAUXDelay/kOutDelayTime` | `36..=43` | `0..=7` | `0..=29102` samples (`0.0..=606.3 ms`) | `0` |
+| `kAUXDelay/kOutDelayTime` | `36..=43` | `0..=7` | `0..=29102` samples (`0.0..=606.3 ms` @ 48 kHz) | `0` |
 | `kBusDelay/kOutDelayOn` | `44..=51` | `0..=7` | `0` (OFF) / `1` (ON) | `0` |
-| `kBusDelay/kOutDelayTime` | `44..=51` | `0..=7` | `0..=29102` samples (`0.0..=606.3 ms`) | `0` |
+| `kBusDelay/kOutDelayTime` | `44..=51` | `0..=7` | `0..=29102` samples (`0.0..=606.3 ms` @ 48 kHz) | `0` |
 | `kStereoDelay/kOutDelayOn` | `0` (L) / `1` (R) | `52` → `0` | `0` (OFF) / `1` (ON) | `0` |
 | `kStereoDelay/kOutDelayTime` | `0` (L+R) | `1`, `52` → `0` | `0..=29102` samples (`0.0..=606.3 ms` @ 48 kHz) | `0` |
 
