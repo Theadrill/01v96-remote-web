@@ -723,3 +723,42 @@ Exemplo de fluxo para rotear CH1 INSERT OUT (1F) para SLOT 1 (05 00 00) que ante
 2. Zerar a porta de destino atual (SLOT 1): F0 43 10 3E 0D 02 05 00 00 00 00 00 00 F7
 3. Aguardar um tempo mínimo de processamento (~30ms)
 4. Enviar o novo sinal para SLOT 1: F0 43 10 3E 0D 02 05 00 00 00 00 00 1F F7
+
+---
+
+## MAPEAMENTO DE INPUT DELAY (Canais de Entrada e ST IN)
+
+*Validado em hardware real (Yamaha 01V96) via `monitor.js` e `tmp/test_input_delay_monitor.js` em 30/12/2026.*
+
+- **SysEx Change:** `F0 43 10 3E 7F 01 21 {Param} {chIdx} {V3} {V2} {V1} {V0} F7` (14 bytes)
+- **SysEx Request:** `F0 43 30 3E 7F 01 21 {Param} {chIdx} F7` (10 bytes)
+- **Canais (`chIdx`):** `0x00..0x1F` (0–31) = CH 1–32; `0x20..0x27` (32–39) = ST IN 1L–4R (IDs globais `60..67`)
+
+| Parâmetro | Chave (`dictionary.json`) | Endereço (Dec) | Endereço (Hex) | Escala / Codificação | Default |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **ON / OFF** | `kInputDelay/kInDelayOn` | `[127, 1, 33, 0]` | `7F 01 21 00` | `0` = OFF, `1` = ON (`00 00 00 00` / `00 00 00 01`) | OFF (`0`) |
+| **Mix** | `kInputDelay/kInDelayMix` | `[127, 1, 33, 1]` | `7F 01 21 01` | Signed 28-bit (compl. 2): `-100` a `+100` (`%`) | `0%` |
+| **Feedback Gain** | `kInputDelay/kInDelayFBGain` | `[127, 1, 33, 2]` | `7F 01 21 02` | Signed 28-bit (compl. 2): `-99` a `+99` (`%`) | `0%` |
+| **Delay Time** | `kInputDelay/kInDelayTime` | `[127, 1, 33, 3]` | `7F 01 21 03` | Unsigned 28-bit em **samples @ 48 kHz** (`0.0` a `904.2 ms`, passo `0.1 ms`) | `0` (`0.0 ms`) |
+
+### Conversão de Delay Time (`kInDelayTime`)
+- A mesa armazena o tempo em **samples** (em 48 kHz: `1.0 ms = 48 samples`, `0.1 ms = 4.8 samples`):
+  - `raw = round(ms * 48)`
+  - `ms = raw / 48.0` (exibido com 1 casa decimal)
+- Exemplos confirmados no log do `monitor.js`:
+  - `0.1 ms` → `00 00 00 05` (`5`)
+  - `0.2 ms` → `00 00 00 0A` (`10`)
+  - `0.3 ms` → `00 00 00 0E` (`14`)
+  - `1.0 ms` → `00 00 00 30` (`48`)
+  - `4.3 ms` → `00 00 01 4E` (`206`)
+  - `904.2 ms` → `~43402` samples
+- Exemplos confirmados para Mix e Feedback Gain (signed 28-bit):
+  - Mix `+99%` → `00 00 00 63` (`99`) | Mix `-1%` → `7F 7F 7F 7F` (`-1`) | Mix `-100%` → `7F 7F 7F 1C` (`-100`)
+  - Feedback Gain `-39%` → `7F 7F 7F 59` (`-39`) | Feedback Gain `+99%` → `00 00 00 63` (`99`) | `0%` → `00 00 00 00` (`0`)
+
+### Nota de Implementação (`server_rust`)
+- Em `server_rust/src/midi/protocol.rs`, `Converter::Fader` mascara apenas 10 bits (`0..1023`), portanto **não** deve ser usado para `kInDelayTime` (que chega a `~43402`).
+- Usar:
+  - `Converter::On` para `kInputDelay/kInDelayOn`
+  - `Converter::Signed` (28 bits completos) para `kInputDelay/kInDelayMix`, `kInputDelay/kInDelayFBGain` e `kInputDelay/kInDelayTime`
+- No parser (`protocol::parse_message`), tratar `element == 33` (`0x21`) usando `bytes_to_on` (param `0`), `bytes_to_signed` (params `1` e `2`) e `bytes_to_fader` / unsigned (param `3`).
