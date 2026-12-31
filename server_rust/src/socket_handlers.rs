@@ -785,6 +785,42 @@ pub fn register_handlers(
             },
         );
 
+        let state_delay = global_state_socket.clone();
+        let scheduler_delay = scheduler_socket.clone();
+        let sync_mgr_delay = sync_manager_socket.clone();
+        socket.on(
+            "requestDelay",
+            move |socket: SocketRef, data: Data<serde_json::Value>| async move {
+                let Some(ch) = resolve_input_delay_channel(data.get("channel")) else {
+                    return;
+                };
+
+                {
+                    let state = state_delay.read().await;
+                    if let Some(cs) = state.channels.get(&ch) {
+                        let _ = socket.emit(
+                            "delayState",
+                            &serde_json::json!({
+                                "channel": ch,
+                                "delay": cs.delay
+                            }),
+                        );
+                    }
+                }
+
+                let refresh = data
+                    .get("refresh")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                if refresh && !sync_mgr_delay.is_syncing() {
+                    let reqs = crate::midi::delay::build_channel_requests(ch as u8);
+                    if !reqs.is_empty() {
+                        scheduler_delay.enqueue_batch(reqs, 1).await;
+                    }
+                }
+            },
+        );
+
         let scheduler_eq = scheduler_socket.clone();
         socket.on(
             "requestEqAtt",
@@ -3000,6 +3036,9 @@ pub fn register_handlers(
 // ===========================================================================
 
 fn control_converter(msg_type: &str) -> crate::midi::protocol::Converter {
+    if let Some(conv) = crate::midi::delay::converter(msg_type) {
+        return conv;
+    }
     if msg_type.contains("On") || msg_type.contains("Solo") {
         return crate::midi::protocol::Converter::On;
     }
@@ -3087,15 +3126,29 @@ async fn apply_control_step(
     msg_type: &str,
     channel: usize,
     value: f64,
-) {
-    {
+) -> Option<usize> {
+    let mirrored_partner = {
         let mut st = state.write().await;
         st.apply_midi(&crate::midi::protocol::ParsedMidi::ControlChange {
             msg_type: msg_type.to_string(),
             channel,
             value,
         });
-    }
+        if msg_type == crate::midi::delay::CMD_TIME {
+            if let Some(partner) = st.paired_input_partner(channel) {
+                if let Some(p) = st.channels.get_mut(&partner) {
+                    p.delay.time = value;
+                    Some(partner)
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    };
     if let Some(sysex) = crate::midi::protocol::build_change(
         msg_type,
         channel as u8,
@@ -3104,6 +3157,7 @@ async fn apply_control_step(
     ) {
         scheduler.enqueue(sysex, 0).await;
     }
+    mirrored_partner
 }
 
 async fn emit_control_update(io: &SocketIo, msg_type: &str, channel: usize, value: f64) {
@@ -3174,6 +3228,12 @@ async fn execute_control_command(
     value: f64,
     smooth: bool,
 ) {
+    if crate::midi::delay::is_input_delay(msg_type)
+        && !crate::midi::delay::is_valid_channel(channel)
+    {
+        return;
+    }
+    let value = crate::midi::delay::clamp_value(msg_type, value);
     // Posição global de medidores (0D 03 0C): a mesa não ecoa writes, então
     // propagamos a mudança para todos os clientes manualmente.
     let meter_target = if msg_type == "kSetupMeterSetup/kMeterSetupInpPoint" {
@@ -3203,8 +3263,11 @@ async fn execute_control_command(
     let (token, steps) = plan_command(ramp, &key, current, value, scale, smooth).await;
 
     // Passo 1 é aplicado imediatamente (leading edge).
-    apply_control_step(state, scheduler, msg_type, channel, steps[0]).await;
+    let partner = apply_control_step(state, scheduler, msg_type, channel, steps[0]).await;
     emit_control_update(io, msg_type, channel, steps[0]).await;
+    if let Some(p) = partner {
+        emit_control_update(io, msg_type, p, steps[0]).await;
+    }
 
     let state_task = state.clone();
     let scheduler_task = scheduler.clone();
@@ -3216,8 +3279,12 @@ async fn execute_control_command(
         let io = io_task.clone();
         let msg_type = msg_type_task.clone();
         async move {
-            apply_control_step(&state, &scheduler, &msg_type, channel, step).await;
+            let partner =
+                apply_control_step(&state, &scheduler, &msg_type, channel, step).await;
             emit_control_update(&io, &msg_type, channel, step).await;
+            if let Some(p) = partner {
+                emit_control_update(&io, &msg_type, p, step).await;
+            }
         }
     })
     .await;
@@ -3505,6 +3572,15 @@ fn build_gr_meter_requests(ch_val: Option<&serde_json::Value>) -> Vec<Vec<u8>> {
     }
 }
 
+fn resolve_input_delay_channel(value: Option<&serde_json::Value>) -> Option<usize> {
+    let ch = usize::try_from(value?.as_u64()?).ok()?;
+    if crate::midi::delay::is_valid_channel(ch) {
+        Some(ch)
+    } else {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3588,5 +3664,47 @@ mod tests {
         assert_eq!(st.q1.len(), 2);
         assert_eq!(st.q1[0], reqs[0]);
         assert_eq!(st.q1[1], reqs[1]);
+    }
+
+    #[test]
+    fn test_input_delay_control_converter_and_channel_resolution() {
+        use crate::midi::delay::{CMD_FB_GAIN, CMD_MIX, CMD_ON, CMD_TIME};
+        use crate::midi::protocol::Converter;
+
+        assert_eq!(control_converter(CMD_ON), Converter::On);
+        assert_eq!(control_converter(CMD_MIX), Converter::Signed);
+        assert_eq!(control_converter(CMD_FB_GAIN), Converter::Signed);
+        assert_eq!(control_converter(CMD_TIME), Converter::Signed);
+
+        assert_eq!(resolve_input_delay_channel(Some(&serde_json::json!(0))), Some(0));
+        assert_eq!(resolve_input_delay_channel(Some(&serde_json::json!(31))), Some(31));
+        assert_eq!(resolve_input_delay_channel(Some(&serde_json::json!(32))), None);
+        assert_eq!(resolve_input_delay_channel(Some(&serde_json::json!(36))), None);
+        assert_eq!(resolve_input_delay_channel(Some(&serde_json::json!(44))), None);
+        assert_eq!(resolve_input_delay_channel(Some(&serde_json::json!(52))), None);
+        assert_eq!(resolve_input_delay_channel(Some(&serde_json::json!(60))), None);
+        assert_eq!(resolve_input_delay_channel(Some(&serde_json::json!(67))), None);
+        assert_eq!(resolve_input_delay_channel(Some(&serde_json::json!("master"))), None);
+        assert_eq!(resolve_input_delay_channel(None), None);
+    }
+
+    #[tokio::test]
+    async fn test_delay_requests_enqueue_into_q1_not_q0() {
+        let engine = Arc::new(Mutex::new(crate::midi::MidiEngine::new()));
+        let output = crate::midi::MidiOutput::Local(engine);
+        let sync_counter = Arc::new(crate::midi::SyncCounter::new());
+        let scheduler = MidiScheduler::new(10, output, sync_counter);
+
+        let reqs = crate::midi::delay::build_channel_requests(0);
+        assert_eq!(reqs.len(), 4);
+        scheduler.enqueue_batch(reqs.clone(), 1).await;
+
+        let st = scheduler.state.lock().await;
+        assert!(st.q0.is_empty());
+        assert_eq!(st.q1.len(), 4);
+        assert_eq!(st.q1.iter().cloned().collect::<Vec<_>>(), reqs);
+        drop(st);
+
+        assert!(crate::midi::delay::build_channel_requests(60).is_empty());
     }
 }

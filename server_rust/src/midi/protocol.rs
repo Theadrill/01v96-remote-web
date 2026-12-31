@@ -37,6 +37,7 @@ pub const HEADER: &[u8] = &[240, 67]; // F0 43
 pub const MODEL_ID: u8 = 62; // 3E
 pub const FOOTER: &[u8] = &[247]; // F7
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Converter {
     Fader,
     Signed,
@@ -700,10 +701,9 @@ pub fn parse_message(message: &[u8]) -> Option<ParsedMidi> {
             });
         }
 
-        // --- EQ PARSING (elements: 32=InputEQ, 33=InputEQ, 46=BusEQ group=1, 60=AUXEQ, 82=StereoEQ) ---
+        // --- EQ PARSING (elements: 32=InputEQ, 46=BusEQ group=1, 60=AUXEQ, 82=StereoEQ) ---
         let eq_map: std::collections::HashMap<u8, &str> = [
             (32, "kInput"),
-            (33, "kInput"),
             (46, "kBus"),
             (60, "kAUX"),
             (82, "kStereo"),
@@ -756,6 +756,18 @@ pub fn parse_message(message: &[u8]) -> Option<ParsedMidi> {
                 channel: global_ch,
                 value,
             });
+        }
+
+        // --- INPUT DELAY (element 33 / 0x21) ---
+        if let Some(delay_msg) = super::delay::parse_input_delay_message(
+            section,
+            group,
+            element,
+            parameter,
+            channel,
+            data_bytes,
+        ) {
+            return Some(delay_msg);
         }
 
         // --- GATE PARSING (element 30) ---

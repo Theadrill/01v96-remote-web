@@ -55,6 +55,15 @@ pub struct InsertState {
     pub patch_in_r: f64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct DelayState {
+    pub on: bool,
+    pub mix: f64,
+    #[serde(rename = "fbGain")]
+    pub fb_gain: f64,
+    pub time: f64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChannelState {
     pub value: f64,
@@ -126,6 +135,8 @@ pub struct ChannelState {
     pub aux7_pre: bool,
     #[serde(rename = "aux8Pre")]
     pub aux8_pre: bool,
+    #[serde(default)]
+    pub delay: DelayState,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -326,6 +337,7 @@ impl GlobalState {
                     aux6_pre: true,
                     aux7_pre: true,
                     aux8_pre: true,
+                    delay: DelayState::default(),
                 },
             );
         }
@@ -976,6 +988,13 @@ impl GlobalState {
                             }
                         }
                     }
+                // --- Input Delay ---
+                } else if mt.starts_with("kInputDelay/")
+                    && crate::midi::delay::is_valid_channel(*channel)
+                    && let Some(s) = self.get_target_for_mt(mt, *channel)
+                    && let Some(delay) = s.delay_mut()
+                {
+                    apply_delay_fields(delay, mt, v, cv);
                 // --- Comp ---
                 } else if mt.contains("Comp/")
                     && let Some(s) = self.get_target_for_mt(mt, *channel)
@@ -1187,8 +1206,32 @@ impl GlobalState {
             let target = self.read_target_ref(mt, channel)?;
             return target.gate().and_then(|g| read_gate_value(g, mt));
         }
+        if mt.starts_with("kInputDelay/") {
+            if !crate::midi::delay::is_valid_channel(channel) {
+                return None;
+            }
+            let target = self.read_target_ref(mt, channel)?;
+            return target.delay().and_then(|d| read_delay_value(d, mt));
+        }
 
         None
+    }
+
+    /// Retorna o canal parceiro (`0..=31`) quando o canal de entrada está pareado.
+    pub fn paired_input_partner(&self, channel: usize) -> Option<usize> {
+        if !crate::midi::delay::is_valid_channel(channel) {
+            return None;
+        }
+        let ch = self.channels.get(&channel)?;
+        if !ch.paired {
+            return None;
+        }
+        let partner = ch.paired_with?;
+        if crate::midi::delay::is_valid_channel(partner) && partner != channel {
+            Some(partner)
+        } else {
+            None
+        }
     }
 
     /// Leitura do valor atual de um parâmetro de FX.
@@ -1378,6 +1421,9 @@ trait ChannelLike {
     fn gate_mut(&mut self) -> Option<&mut GateState> {
         None
     }
+    fn delay_mut(&mut self) -> Option<&mut DelayState> {
+        None
+    }
 }
 
 impl ChannelLike for ChannelState {
@@ -1395,6 +1441,9 @@ impl ChannelLike for ChannelState {
     }
     fn gate_mut(&mut self) -> Option<&mut GateState> {
         Some(&mut self.gate)
+    }
+    fn delay_mut(&mut self) -> Option<&mut DelayState> {
+        Some(&mut self.delay)
     }
 }
 
@@ -1474,6 +1523,13 @@ impl<'a> TargetRef<'a> {
             TargetRef::MixBus(_) | TargetRef::Master(_) => None,
         }
     }
+
+    fn delay(&self) -> Option<&DelayState> {
+        match self {
+            TargetRef::Channel(c) => Some(&c.delay),
+            TargetRef::MixBus(_) | TargetRef::Master(_) => None,
+        }
+    }
 }
 
 fn read_eq_value(eq: &EqState, mt: &str) -> Option<f64> {
@@ -1522,6 +1578,26 @@ fn read_gate_value(gate: &GateState, mt: &str) -> Option<f64> {
         "kGateAttack" => Some(gate.attack),
         "kGateHold" => Some(gate.hold),
         "kGateDecay" => Some(gate.decay),
+        _ => None,
+    }
+}
+
+fn apply_delay_fields(delay: &mut DelayState, mt: &str, value: f64, cv: bool) {
+    match mt {
+        crate::midi::delay::CMD_ON => delay.on = cv,
+        crate::midi::delay::CMD_MIX => delay.mix = value,
+        crate::midi::delay::CMD_FB_GAIN => delay.fb_gain = value,
+        crate::midi::delay::CMD_TIME => delay.time = value,
+        _ => {}
+    }
+}
+
+fn read_delay_value(delay: &DelayState, mt: &str) -> Option<f64> {
+    match mt {
+        crate::midi::delay::CMD_ON => Some(if delay.on { 1.0 } else { 0.0 }),
+        crate::midi::delay::CMD_MIX => Some(delay.mix),
+        crate::midi::delay::CMD_FB_GAIN => Some(delay.fb_gain),
+        crate::midi::delay::CMD_TIME => Some(delay.time),
         _ => None,
     }
 }
@@ -1895,5 +1971,77 @@ mod tests {
         });
         entry.mix = 77.0;
         assert_eq!(state.get_fx_param_value(1, 48), Some(77.0));
+    }
+
+    #[test]
+    fn test_input_delay_state_and_control_value() {
+        use crate::midi::delay::{CMD_FB_GAIN, CMD_MIX, CMD_ON, CMD_TIME};
+
+        let mut state = GlobalState::new();
+
+        for ch in [0usize, 31usize] {
+            state.apply_midi(&ParsedMidi::ControlChange {
+                msg_type: CMD_ON.to_string(),
+                channel: ch,
+                value: 1.0,
+            });
+            state.apply_midi(&ParsedMidi::ControlChange {
+                msg_type: CMD_MIX.to_string(),
+                channel: ch,
+                value: -45.0,
+            });
+            state.apply_midi(&ParsedMidi::ControlChange {
+                msg_type: CMD_FB_GAIN.to_string(),
+                channel: ch,
+                value: 33.0,
+            });
+            state.apply_midi(&ParsedMidi::ControlChange {
+                msg_type: CMD_TIME.to_string(),
+                channel: ch,
+                value: 43402.0,
+            });
+
+            assert_eq!(state.get_control_value(CMD_ON, ch), Some(1.0));
+            assert_eq!(state.get_control_value(CMD_MIX, ch), Some(-45.0));
+            assert_eq!(state.get_control_value(CMD_FB_GAIN, ch), Some(33.0));
+            assert_eq!(state.get_control_value(CMD_TIME, ch), Some(43402.0));
+
+            let json = serde_json::to_value(state.channels.get(&ch).unwrap()).unwrap();
+            assert_eq!(json["delay"]["on"], true);
+            assert_eq!(json["delay"]["mix"], -45.0);
+            assert_eq!(json["delay"]["fbGain"], 33.0);
+            assert_eq!(json["delay"]["time"], 43402.0);
+        }
+
+        // ST IN (60) e AUX (36) não possuem Input Delay.
+        for invalid_ch in [36usize, 60usize] {
+            state.apply_midi(&ParsedMidi::ControlChange {
+                msg_type: CMD_ON.to_string(),
+                channel: invalid_ch,
+                value: 1.0,
+            });
+            state.apply_midi(&ParsedMidi::ControlChange {
+                msg_type: CMD_TIME.to_string(),
+                channel: invalid_ch,
+                value: 123.0,
+            });
+            assert_eq!(state.get_control_value(CMD_ON, invalid_ch), None);
+            assert_eq!(state.get_control_value(CMD_TIME, invalid_ch), None);
+        }
+        assert!(!state.channels.get(&32).unwrap().delay.on);
+        assert_eq!(state.channels.get(&32).unwrap().delay.time, 0.0);
+
+        // Helper de paridade para CH 1–32.
+        assert_eq!(state.paired_input_partner(0), None);
+        assert_eq!(state.paired_input_partner(60), None);
+        state.apply_midi(&ParsedMidi::ControlChange {
+            msg_type: "kInputPair/kPair".to_string(),
+            channel: 0,
+            value: 1.0,
+        });
+        assert_eq!(state.paired_input_partner(0), Some(1));
+        assert_eq!(state.paired_input_partner(1), Some(0));
+        assert_eq!(state.paired_input_partner(2), None);
+        assert_eq!(state.paired_input_partner(60), None);
     }
 }

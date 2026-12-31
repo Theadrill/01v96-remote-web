@@ -474,7 +474,7 @@ fn queue_all_params_inner(
     loop {
     let mut pending_corrections: Vec<Vec<u8>> = Vec::new();
 
-    let mut requests: Vec<Vec<u8>> = Vec::with_capacity(700);
+    let mut requests: Vec<Vec<u8>> = Vec::with_capacity(3000);
 
     requests.push(midi::master_meter::MasterMeter::build_stop_request());
     // Requests de posição global de medidores (0D 03 0C 00 = Inputs, 0D 03 0C 01 = Outputs)
@@ -561,6 +561,7 @@ fn queue_all_params_inner(
         push_req(&mut requests, "kInputInsert/kInsertOn", i);
         push_req(&mut requests, "kInputInsert/kInsertLocInsert", i);
         push_req(&mut requests, "kChannelInsertIn/kInsertIn", i);
+        requests.extend(midi::delay::build_channel_requests(i));
         push_req(&mut requests, "kInputBus/kStereo", i);
         for b in 1..=8 {
             push_req(&mut requests, &format!("kInputBus/kBus{}", b), i);

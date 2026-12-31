@@ -127,7 +127,12 @@ pub fn classify_control_scale(msg_type: &str) -> ParamScale {
             step_unit: 10.0,
         },
         _ => {
-            if msg_type.contains("Attenuator/") || msg_type.contains("Attenuator") {
+            if crate::midi::delay::is_input_delay(msg_type) {
+                ParamScale::Unitless {
+                    min_jump: 10.0,
+                    step_unit: 10.0,
+                }
+            } else if msg_type.contains("Attenuator/") || msg_type.contains("Attenuator") {
                 ParamScale::TenthsDb
             } else if msg_type.contains("EQ/") {
                 classify_eq(msg_type)
@@ -173,6 +178,9 @@ pub fn is_discrete(msg_type: &str) -> bool {
         "EQMode",
     ];
     if MARKERS.iter().any(|marker| msg_type.contains(marker)) {
+        return true;
+    }
+    if msg_type == crate::midi::delay::CMD_TIME {
         return true;
     }
     msg_type.starts_with("kInputBus/") || msg_type.ends_with("Pre")
@@ -563,6 +571,8 @@ mod tests {
             "kInputGate/kGateOn",
             "kInputPhase/kPhase",
             "kInputEQ/kEQHPFOn",
+            crate::midi::delay::CMD_ON,
+            crate::midi::delay::CMD_TIME,
         ] {
             let scale = classify_control_scale(msg_type);
             assert_eq!(scale, ParamScale::Toggle, "{} deveria ser toggle", msg_type);
@@ -575,6 +585,18 @@ mod tests {
             let scale = classify_fx_scale(param);
             assert_eq!(scale, ParamScale::Toggle);
             assert_eq!(plan_ramp_steps(scale, 0.0, 1.0, true, &cfg), vec![1.0]);
+        }
+
+        // Mix e Feedback Gain de Input Delay são contínuos (Unitless).
+        for msg_type in [crate::midi::delay::CMD_MIX, crate::midi::delay::CMD_FB_GAIN] {
+            assert!(!is_discrete(msg_type));
+            assert_eq!(
+                classify_control_scale(msg_type),
+                ParamScale::Unitless {
+                    min_jump: 10.0,
+                    step_unit: 10.0,
+                }
+            );
         }
     }
 
@@ -816,5 +838,42 @@ mod tests {
             .await;
         assert_eq!(steps, vec![823.0]);
         assert!(!manager.is_active(&key, token).await);
+    }
+
+    #[test]
+    fn test_input_delay_mix_and_fb_gain_ramp_across_zero() {
+        use crate::midi::delay::{CMD_FB_GAIN, CMD_MIX};
+
+        let cfg = cfg();
+        let mix_scale = classify_control_scale(CMD_MIX);
+        let fb_scale = classify_control_scale(CMD_FB_GAIN);
+
+        let up_mix = plan_ramp_steps(mix_scale, -100.0, 100.0, true, &cfg);
+        assert_eq!(up_mix.len(), cfg.midi_ramp_max_steps);
+        assert_eq!(*up_mix.last().unwrap(), 100.0);
+        for pair in up_mix.windows(2) {
+            assert!(pair[1] > pair[0], "mix subindo deve ser estritamente crescente");
+        }
+
+        let down_mix = plan_ramp_steps(mix_scale, 100.0, -100.0, true, &cfg);
+        assert_eq!(down_mix.len(), cfg.midi_ramp_max_steps);
+        assert_eq!(*down_mix.last().unwrap(), -100.0);
+        for pair in down_mix.windows(2) {
+            assert!(pair[1] < pair[0], "mix descendo deve ser estritamente decrescente");
+        }
+
+        let down_fb = plan_ramp_steps(fb_scale, 0.0, -99.0, true, &cfg);
+        assert_eq!(down_fb.len(), cfg.midi_ramp_max_steps);
+        assert_eq!(*down_fb.last().unwrap(), -99.0);
+        for pair in down_fb.windows(2) {
+            assert!(pair[1] < pair[0], "fbGain descendo deve ser estritamente decrescente");
+        }
+
+        let up_fb = plan_ramp_steps(fb_scale, -50.0, 50.0, true, &cfg);
+        assert_eq!(up_fb.len(), cfg.midi_ramp_max_steps);
+        assert_eq!(*up_fb.last().unwrap(), 50.0);
+        for pair in up_fb.windows(2) {
+            assert!(pair[1] > pair[0], "fbGain subindo deve ser estritamente crescente");
+        }
     }
 }

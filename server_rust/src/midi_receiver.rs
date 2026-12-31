@@ -103,6 +103,7 @@ pub fn start_rx_loop(
                 let mut fx_outputs_emission: Option<serde_json::Value> = None;
                 let mut should_broadcast_names = false;
                 let mut physical_ramp: Option<(RampKey, f64)> = None;
+                let mut paired_delay_emission: Option<serde_json::Value> = None;
 
                 // Detect mixer notifications BEFORE the parser runs.
                 // The parser misclassifies FX output patch notifications (section=13, group=2,
@@ -404,6 +405,20 @@ pub fn start_rx_loop(
                                         "value": value
                                     }),
                                 ));
+                                // Input Delay TIME é compartilhado em canais pareados (CH 1–32).
+                                if conn_mgr_recv.is_fully_synced()
+                                    && msg_type == crate::midi::delay::CMD_TIME
+                                    && let Some(partner) = state.paired_input_partner(channel)
+                                    && let Some(partner_ch) = state.channels.get_mut(&partner)
+                                    && partner_ch.delay.time != value
+                                {
+                                    partner_ch.delay.time = value;
+                                    paired_delay_emission = Some(serde_json::json!({
+                                        "type": msg_type,
+                                        "channel": partner,
+                                        "value": value
+                                    }));
+                                }
                                 // Fase 2: distingue eco da própria rampa de toque físico.
                                 if !is_discrete(&msg_type) {
                                     let key = if msg_type == "kPan" {
@@ -570,6 +585,9 @@ pub fn start_rx_loop(
                 }
                 if let Some((event, data)) = emission {
                     let _ = io_clone.emit(event, &data).await;
+                }
+                if let Some(v) = paired_delay_emission {
+                    let _ = io_clone.emit("update", &v).await;
                 }
                 if let Some(buf) = meter_emission {
                     static METER_COUNT: std::sync::atomic::AtomicUsize =
