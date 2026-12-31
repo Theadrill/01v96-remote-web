@@ -186,13 +186,12 @@ class ChannelStrip {
     }
 
     /**
-     * Retorna o limite absoluto de Pan para o tipo do strip (32 para BUS, 63 para Inputs/ST IN/Master)
+     * Retorna o limite absoluto de Pan da 01V96 (-63 a +63 para Inputs, ST IN, BUS e Master)
      * @returns {number}
      * @private
      */
     _getPanMax() {
-        const type = this.config.type;
-        return (type === 'bus' || type === 'bus_paired') ? 32 : 63;
+        return 63;
     }
 
     /**

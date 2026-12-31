@@ -134,6 +134,8 @@ pub struct MixBusState {
     pub on: bool,
     pub solo: bool,
     pub att: f64,
+    #[serde(default)]
+    pub pan: f64,
     pub name: String,
     #[serde(rename = "nameChars")]
     pub name_chars: Vec<String>,
@@ -336,6 +338,7 @@ impl GlobalState {
                 on: false,
                 solo: false,
                 att: 0.0,
+                pan: 0.0,
                 name: format!("MIX {}", i + 1),
                 name_chars: vec![" ".to_string(); 16],
                 comp: CompState {
@@ -1210,6 +1213,12 @@ impl GlobalState {
             if channel <= 31 {
                 return self.channels.get(&channel).map(TargetRef::Channel);
             }
+            if mt == "kPan" && (44..=51).contains(&channel) {
+                return self
+                    .buses
+                    .get(&bus_local(channel))
+                    .map(TargetRef::MixBus);
+            }
             if (60..=67).contains(&channel) {
                 return self
                     .channels
@@ -1237,6 +1246,12 @@ impl GlobalState {
                 return self
                     .channels
                     .get_mut(&channel)
+                    .map(|c| c as &mut dyn ChannelLike);
+            } else if mt == "kPan" && (44..=51).contains(&channel) {
+                let local = bus_local(channel);
+                return self
+                    .buses
+                    .get_mut(&local)
                     .map(|c| c as &mut dyn ChannelLike);
             } else if (60..=67).contains(&channel) {
                 let local = input_local(channel);
@@ -1387,7 +1402,9 @@ impl ChannelLike for MixBusState {
     fn set_att(&mut self, v: f64) {
         self.att = v;
     }
-    fn set_pan(&mut self, _v: f64) {}
+    fn set_pan(&mut self, v: f64) {
+        self.pan = v;
+    }
     fn apply_comp(&mut self, mt: &str, v: f64) {
         apply_comp_fields(&mut self.comp, mt, v);
     }
@@ -1430,7 +1447,7 @@ impl<'a> TargetRef<'a> {
     fn pan(&self) -> f64 {
         match self {
             TargetRef::Channel(c) => c.pan,
-            TargetRef::MixBus(_) => 0.0,
+            TargetRef::MixBus(m) => m.pan,
             TargetRef::Master(m) => m.pan,
         }
     }
@@ -1763,6 +1780,35 @@ mod tests {
             value: 12.0,
         });
         assert_eq!(state.get_control_value("kPan", 52), Some(12.0));
+
+        // Pan em BUS (44..=51) e ST IN (60..=67).
+        state.apply_midi(&ParsedMidi::ControlChange {
+            msg_type: "kPan".to_string(),
+            channel: 44,
+            value: -62.0,
+        });
+        state.apply_midi(&ParsedMidi::ControlChange {
+            msg_type: "kPan".to_string(),
+            channel: 51,
+            value: 63.0,
+        });
+        assert_eq!(state.get_control_value("kPan", 44), Some(-62.0));
+        assert_eq!(state.get_control_value("kPan", 51), Some(63.0));
+        assert_eq!(state.buses.get(&0).map(|b| b.pan), Some(-62.0));
+
+        state.apply_midi(&ParsedMidi::ControlChange {
+            msg_type: "kPan".to_string(),
+            channel: 60,
+            value: -63.0,
+        });
+        state.apply_midi(&ParsedMidi::ControlChange {
+            msg_type: "kPan".to_string(),
+            channel: 61,
+            value: 63.0,
+        });
+        assert_eq!(state.get_control_value("kPan", 60), Some(-63.0));
+        assert_eq!(state.get_control_value("kPan", 61), Some(63.0));
+        assert_eq!(state.channels.get(&33).map(|c| c.pan), Some(63.0));
 
         // EQ / Comp / Gate.
         for (mt, value) in [

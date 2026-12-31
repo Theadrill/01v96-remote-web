@@ -928,6 +928,7 @@ socket.on('sync', (s) => {
                 const prevBusVal = busesState[i].value;
                 const prevBusOn = busesState[i].on;
                 const prevBusSolo = busesState[i].solo;
+                const prevBusPan = busesState[i].pan;
                 Object.assign(busesState[i], bus);
                 const globalBusId = 44 + i;
                 if (window.resolvedNames && window.resolvedNames[globalBusId] &&
@@ -938,7 +939,11 @@ socket.on('sync', (s) => {
                 if (__pend('kBusFader/kFader', i)) busesState[i].value = prevBusVal;
                 if (__pend('kBusChannelOn/kChannelOn', i)) busesState[i].on = prevBusOn;
                 if (__pend('kSetupSoloChOn/kSoloChOn', 48 + i)) busesState[i].solo = prevBusSolo;
+                if (__panPend([globalBusId])) busesState[i].pan = prevBusPan;
                 updateUI(`b${i}`, busesState[i].value, !!busesState[i].on);
+                if (layoutMode === 'desktop' && typeof window.updatePanIndicator === 'function' && busesState[i].pan !== undefined) {
+                    window.updatePanIndicator(globalBusId, busesState[i].pan);
+                }
             }
         }
     }
@@ -975,10 +980,7 @@ socket.on('sync', (s) => {
             const ch = getCh(s.channels, i);
             if (!ch || ch.pan === undefined) continue;
 
-            // Pular índices ímpares dos ST IN (33, 35, 37, 39) pois compartilham a barra com os pares
-            if (i >= 32 && i % 2 !== 0) continue;
-
-            // Canais 0-31 mantêm o ID. ST IN (32-39) mapeiam para 60-67.
+            // Canais 0-31 mantêm o ID. ST IN (32-39) mapeiam para 60-67 (L e R).
             const globalId = (i >= 32) ? (60 + (i - 32)) : i;
             // Fase 6: pan pendente local vence o indicador vindo do sync.
             window.updatePanIndicator(globalId, __panPend([i, globalId]) ? channelStates[i].pan : ch.pan);

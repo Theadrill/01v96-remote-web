@@ -226,9 +226,11 @@ var OutsView = (function () {
                         return function (data) {
                             if (typeof socket !== 'undefined' && socket.emit) {
                                 if (data.side === 'L' || data.side === null) {
+                                    if (typeof busesState !== 'undefined' && busesState[busIdx]) busesState[busIdx].pan = data.panL;
                                     socket.emit('setPan', { channel: gId, value: data.panL });
                                 }
                                 if (data.side === 'R' && isPairedBus) {
+                                    if (typeof busesState !== 'undefined' && busesState[busIdx + 1]) busesState[busIdx + 1].pan = data.panR;
                                     socket.emit('setPan', { channel: gId + 1, value: data.panR });
                                 }
                             }
@@ -296,8 +298,8 @@ var OutsView = (function () {
                 isPaired: true,
                 partnerId: stGlobalId + 1,
                 hasPan: true,
-                panL: stStateL.pan !== undefined ? stStateL.pan : -32,
-                panR: stStateR.pan !== undefined ? stStateR.pan : 32,
+                panL: stStateL.pan !== undefined ? stStateL.pan : -63,
+                panR: stStateR.pan !== undefined ? stStateR.pan : 63,
                 callbacks: {
                     fader_change: (function (stId, gId) {
                         return function (data) {
@@ -337,9 +339,11 @@ var OutsView = (function () {
                         return function (data) {
                             if (typeof socket !== 'undefined' && socket.emit) {
                                 if (data.side === 'L' || data.side === null) {
+                                    if (typeof channelStates !== 'undefined' && channelStates[stId]) channelStates[stId].pan = data.panL;
                                     socket.emit('setPan', { channel: gId, value: data.panL });
                                 }
                                 if (data.side === 'R') {
+                                    if (typeof channelStates !== 'undefined' && channelStates[stId + 1]) channelStates[stId + 1].pan = data.panR;
                                     socket.emit('setPan', { channel: gId + 1, value: data.panR });
                                 }
                             }

@@ -178,8 +178,8 @@ var ChannelSetupCore = (function () {
                 chVal = stData.value !== undefined ? stData.value : (stData.fader !== undefined ? stData.fader : 0);
                 isOn = !!stData.on;
                 isSolo = !!stData.solo;
-                panL = stData.pan !== undefined ? stData.pan : -32;
-                panR = stDataR.pan !== undefined ? stDataR.pan : 32;
+                panL = stData.pan !== undefined ? stData.pan : -63;
+                panR = stDataR.pan !== undefined ? stDataR.pan : 63;
                 isPaired = true;
                 partnerId = ch + 1;
             }
