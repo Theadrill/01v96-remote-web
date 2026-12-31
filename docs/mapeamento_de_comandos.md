@@ -726,13 +726,14 @@ Exemplo de fluxo para rotear CH1 INSERT OUT (1F) para SLOT 1 (05 00 00) que ante
 
 ---
 
-## MAPEAMENTO DE INPUT DELAY (Canais de Entrada e ST IN)
+## MAPEAMENTO DE INPUT DELAY (Canais de Entrada CH 1–32)
 
 *Validado em hardware real (Yamaha 01V96) via `monitor.js` e `tmp/test_input_delay_monitor.js` em 30/12/2026.*
 
 - **SysEx Change:** `F0 43 10 3E 7F 01 21 {Param} {chIdx} {V3} {V2} {V1} {V0} F7` (14 bytes)
 - **SysEx Request:** `F0 43 30 3E 7F 01 21 {Param} {chIdx} F7` (10 bytes)
-- **Canais (`chIdx`):** `0x00..0x1F` (0–31) = CH 1–32; `0x20..0x27` (32–39) = ST IN 1L–4R (IDs globais `60..67`)
+- **Canais (`chIdx`):** `0x00..0x1F` (0–31) = CH 1–32. **ST IN 1–4 não possuem recurso de Delay na 01V96.**
+- **Canais pareados (Link):** `Delay Time` (`msec`) é **compartilhado** entre o par; `ON/OFF`, `Mix` e `Feedback Gain` são **individuais** por canal.
 
 | Parâmetro | Chave (`dictionary.json`) | Endereço (Dec) | Endereço (Hex) | Escala / Codificação | Default |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -741,7 +742,7 @@ Exemplo de fluxo para rotear CH1 INSERT OUT (1F) para SLOT 1 (05 00 00) que ante
 | **Feedback Gain** | `kInputDelay/kInDelayFBGain` | `[127, 1, 33, 2]` | `7F 01 21 02` | Signed 28-bit (compl. 2): `-99` a `+99` (`%`) | `0%` |
 | **Delay Time** | `kInputDelay/kInDelayTime` | `[127, 1, 33, 3]` | `7F 01 21 03` | Unsigned 28-bit em **samples @ 48 kHz** (`0.0` a `904.2 ms`, passo `0.1 ms`) | `0` (`0.0 ms`) |
 
-### Conversão de Delay Time (`kInDelayTime`)
+### Conversão de Delay Time (`kInDelayTime` / `kOutDelayTime`)
 - A mesa armazena o tempo em **samples** (em 48 kHz: `1.0 ms = 48 samples`, `0.1 ms = 4.8 samples`):
   - `raw = round(ms * 48)`
   - `ms = raw / 48.0` (exibido com 1 casa decimal)
@@ -751,14 +752,38 @@ Exemplo de fluxo para rotear CH1 INSERT OUT (1F) para SLOT 1 (05 00 00) que ante
   - `0.3 ms` → `00 00 00 0E` (`14`)
   - `1.0 ms` → `00 00 00 30` (`48`)
   - `4.3 ms` → `00 00 01 4E` (`206`)
-  - `904.2 ms` → `~43402` samples
+  - Teto Input Delay: `904.2 ms` → `43402` samples
+  - Teto Output Delay: `606.3 ms` → `29102` samples
 - Exemplos confirmados para Mix e Feedback Gain (signed 28-bit):
   - Mix `+99%` → `00 00 00 63` (`99`) | Mix `-1%` → `7F 7F 7F 7F` (`-1`) | Mix `-100%` → `7F 7F 7F 1C` (`-100`)
   - Feedback Gain `-39%` → `7F 7F 7F 59` (`-39`) | Feedback Gain `+99%` → `00 00 00 63` (`99`) | `0%` → `00 00 00 00` (`0`)
 
+---
+
+## MAPEAMENTO DE OUTPUT DELAY (AUX 1–8, BUS 1–8 e MASTER LR)
+
+*Validado em hardware real (Yamaha 01V96) via `monitor.js` (`log/monitor_log.txt`) em 31/12/2026.*
+
+- **SysEx Change:** `F0 43 10 3E 7F 01 {Elem} {Param} {chIdx} {V3} {V2} {V1} {V0} F7` (14 bytes)
+- **SysEx Request:** `F0 43 30 3E 7F 01 {Elem} {Param} {chIdx} F7` (10 bytes)
+- **Escala:** idêntica ao Input Delay (unsigned 28-bit em **samples @ 48 kHz**), com teto de **`606.3 ms`** (`29102` samples). Não possuem `Mix` nem `Feedback Gain`.
+- **Pareamento / Estéreo:**
+  - **AUX / BUS pareados:** `Delay Time` (`msec`) é **compartilhado** entre o par; `ON/OFF` é **individual**.
+  - **MASTER LR (`0x53`):** `Delay Time` é **compartilhado** (a mesa dispara `chIdx = 0x00` e `chIdx = 0x01` juntos ao mover L ou R); `ON/OFF` é **individual** (`chIdx = 0x00` para Master L, `chIdx = 0x01` para Master R).
+
+| Canal | Parâmetro | Chave (`dictionary.json`) | Endereço (Dec) | Endereço (Hex) | `chIdx` | Teto / Escala |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **AUX 1–8** | **ON / OFF** | `kAUXDelay/kOutDelayOn` | `[127, 1, 61, 0]` | `7F 01 3D 00` | `0x00..0x07` (globais `36..43`) | `0` = OFF, `1` = ON |
+| **AUX 1–8** | **Delay Time** | `kAUXDelay/kOutDelayTime` | `[127, 1, 61, 1]` | `7F 01 3D 01` | `0x00..0x07` (globais `36..43`) | `0.0` a `606.3 ms` (`0..29102`) |
+| **BUS 1–8** | **ON / OFF** | `kBusDelay/kOutDelayOn` | `[127, 1, 47, 0]` | `7F 01 2F 00` | `0x00..0x07` (globais `44..51`) | `0` = OFF, `1` = ON |
+| **BUS 1–8** | **Delay Time** | `kBusDelay/kOutDelayTime` | `[127, 1, 47, 1]` | `7F 01 2F 01` | `0x00..0x07` (globais `44..51`) | `0.0` a `606.3 ms` (`0..29102`) |
+| **MASTER LR** | **ON / OFF** | `kStereoDelay/kOutDelayOn` | `[127, 1, 83, 0]` | `7F 01 53 00` | `0x00` = L, `0x01` = R | `0` = OFF, `1` = ON (**individual L/R**) |
+| **MASTER LR** | **Delay Time** | `kStereoDelay/kOutDelayTime` | `[127, 1, 83, 1]` | `7F 01 53 01` | `0x00` = L, `0x01` = R | `0.0` a `606.3 ms` (`0..29102`, **compartilhado L/R**) |
+
 ### Nota de Implementação (`server_rust`)
-- Em `server_rust/src/midi/protocol.rs`, `Converter::Fader` mascara apenas 10 bits (`0..1023`), portanto **não** deve ser usado para `kInDelayTime` (que chega a `~43402`).
-- Usar:
-  - `Converter::On` para `kInputDelay/kInDelayOn`
-  - `Converter::Signed` (28 bits completos) para `kInputDelay/kInDelayMix`, `kInputDelay/kInDelayFBGain` e `kInputDelay/kInDelayTime`
-- No parser (`protocol::parse_message`), tratar `element == 33` (`0x21`) usando `bytes_to_on` (param `0`), `bytes_to_signed` (params `1` e `2`) e `bytes_to_fader` / unsigned (param `3`).
+- Em `server_rust/src/midi/protocol.rs`, `Converter::Fader` mascara apenas 10 bits (`0..1023`), portanto **não** deve ser usado para `kInDelayTime` nem `kOutDelayTime`.
+- Usar via `server_rust/src/midi/delay.rs` (fonte única de verdade):
+  - `Converter::On` para `*Delay/*DelayOn`
+  - `Converter::Signed` (28 bits completos) para `kInDelayMix`, `kInDelayFBGain`, `kInDelayTime` e `*Delay/kOutDelayTime`
+- No parser (`protocol::parse_message`), `delay::parse_delay_message` trata `section == 127, group == 1, data_bytes.len() == 4` para os elementos `33` (`0x21` Input), `61` (`0x3D` AUX), `47` (`0x2F` BUS) e `83` (`0x53` Stereo/Master).
+- No Master (`kStereoDelay/*`): `ch = 0` (ou global `52`) controla Master L (`on`) e `ch = 1` (ou `53`) controla Master R (`onR`); alterações de `kOutDelayTime` atualizam L e R juntos.
