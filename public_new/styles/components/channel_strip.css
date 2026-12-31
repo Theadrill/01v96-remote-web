@@ -2219,7 +2219,7 @@
     position: absolute;
     top: 50%;
     box-shadow: 0 0 3px rgba(168, 85, 247, 0.8);
-    left: calc(50% + (var(--pan-val, 0) / 32) * 44%);
+    left: calc(50% + (var(--pan-val, 0) / var(--pan-max, 63)) * 50%);
     transform: translate(-50%, -50%);
 }
 
@@ -2289,7 +2289,7 @@
     position: absolute;
     top: 50%;
     box-shadow: 0 0 4px rgba(168, 85, 247, 0.6);
-    left: calc(50% + (var(--pan-val, 0) / 32) * 44%);
+    left: calc(50% + (var(--pan-val, 0) / var(--pan-max, 63)) * 50%);
     transform: translate(-50%, -50%);
 }
 

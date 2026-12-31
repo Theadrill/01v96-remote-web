@@ -131,14 +131,14 @@ var ChannelSetupCore = (function () {
             if (isInput) {
                 var s = (typeof channelStates !== 'undefined' && channelStates[ch]) ? channelStates[ch] : {};
                 isPaired = !!s.paired;
-                partnerId = isPaired ? (ch + 1) : null;
+                partnerId = isPaired ? ((s.pairedWith !== null && s.pairedWith !== undefined) ? s.pairedWith : (ch + 1)) : null;
                 chType = isPaired ? 'input_paired' : 'input';
                 chVal = s.value !== undefined ? s.value : (s.fader !== undefined ? s.fader : 0);
                 isOn = !!s.on;
                 isSolo = !!s.solo;
                 panL = s.pan !== undefined ? s.pan : 0;
-                if (isPaired && channelStates[ch + 1]) {
-                    panR = channelStates[ch + 1].pan !== undefined ? channelStates[ch + 1].pan : null;
+                if (isPaired && partnerId !== null && channelStates[partnerId]) {
+                    panR = channelStates[partnerId].pan !== undefined ? channelStates[partnerId].pan : null;
                 }
             } else if (isMix) {
                 var mIdx = ch - 36;
@@ -199,6 +199,7 @@ var ChannelSetupCore = (function () {
                 soloState: isSolo,
                 isPaired: isPaired,
                 partnerId: partnerId,
+                hasPan: !isMix && !isMaster,
                 panL: panL,
                 panR: panR,
                 callbacks: {

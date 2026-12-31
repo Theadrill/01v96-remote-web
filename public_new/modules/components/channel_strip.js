@@ -186,6 +186,46 @@ class ChannelStrip {
     }
 
     /**
+     * Retorna o limite absoluto de Pan para o tipo do strip (32 para BUS, 63 para Inputs/ST IN/Master)
+     * @returns {number}
+     * @private
+     */
+    _getPanMax() {
+        const type = this.config.type;
+        return (type === 'bus' || type === 'bus_paired') ? 32 : 63;
+    }
+
+    /**
+     * Calcula valor clampado e percentual (0..100%) de posicionamento do thumb de Pan
+     * @param {number} val
+     * @returns {{ clamped: number, pct: number, maxPan: number }}
+     * @private
+     */
+    _getPanMetrics(val) {
+        const maxPan = this._getPanMax();
+        const num = Number(val);
+        const clamped = Math.max(-maxPan, Math.min(maxPan, Number.isFinite(num) ? num : 0));
+        const pct = ((clamped + maxPan) / (maxPan * 2)) * 100;
+        return { clamped, pct, maxPan };
+    }
+
+    /**
+     * Indica se o strip utiliza duplo panpot (L/R)
+     * @returns {boolean}
+     * @private
+     */
+    _isDualPan() {
+        const cfg = this.config;
+        return Boolean(
+            cfg.isPaired ||
+            cfg.type === 'bus_paired' ||
+            cfg.type === 'st_in' ||
+            cfg.type === 'input_paired' ||
+            (cfg.panR !== null && cfg.panR !== undefined)
+        );
+    }
+
+    /**
      * Constrói o HTML estrutural para o layout Desktop (Compacto, Gap Zero, 7 Zonas)
      * @returns {string}
      * @private
@@ -196,8 +236,11 @@ class ChannelStrip {
         const isPaired = cfg.isPaired;
         const isMaster = cfg.type === 'master' || cfg.isMaster;
         const isDualMeter = isPaired || isMaster || cfg.type === 'bus_paired' || cfg.type === 'st_in' || cfg.type === 'input_paired';
-        const isDualPan = isPaired || cfg.type === 'bus_paired' || cfg.type === 'st_in' || cfg.type === 'input_paired' || (cfg.panR !== null && cfg.panR !== undefined);
-        const hasPan = cfg.hasPan !== false && cfg.type !== 'mix' && !isMacro && !isMaster;
+        const isDualPan = this._isDualPan();
+        const hasPan = cfg.hasPan !== false && cfg.type !== 'mix' && cfg.type !== 'mix_paired' && !isMacro && !isMaster;
+        const maxPan = this._getPanMax();
+        const panLMetrics = this._getPanMetrics((cfg.panL !== null && cfg.panL !== undefined) ? cfg.panL : (isDualPan ? -maxPan : 0));
+        const panRMetrics = this._getPanMetrics((cfg.panR !== null && cfg.panR !== undefined) ? cfg.panR : maxPan);
 
         if (isMacro) {
             const hasConfig = cfg.hasConfig !== false && cfg.mode !== 'macro_aux' && cfg.type !== 'macro_aux';
@@ -365,18 +408,18 @@ class ChannelStrip {
                             <span class="pan-ch-label">L</span>
                             <div class="desk-pan-track desk-dual-track">
                                 <div class="desk-pan-center-line"></div>
-                                <div class="desk-pan-thumb" style="--pan-val: ${cfg.panL !== null && cfg.panL !== undefined ? cfg.panL : -32};"></div>
+                                <div class="desk-pan-thumb" style="--pan-val: ${panLMetrics.clamped}; --pan-max: ${panLMetrics.maxPan}; left: ${panLMetrics.pct}%;"></div>
                             </div>
-                            <span class="pan-val-label">${cfg.panL !== null && cfg.panL !== undefined ? cfg.panL : -32}</span>
+                            <span class="pan-val-label">${panLMetrics.clamped}</span>
                         </div>
                         <!-- Trilha Pan R (Canal Par / Right) -->
                         <div class="desk-pan-row">
                             <span class="pan-ch-label">R</span>
                             <div class="desk-pan-track desk-dual-track">
                                 <div class="desk-pan-center-line"></div>
-                                <div class="desk-pan-thumb" style="--pan-val: ${cfg.panR !== null && cfg.panR !== undefined ? cfg.panR : 32};"></div>
+                                <div class="desk-pan-thumb" style="--pan-val: ${panRMetrics.clamped}; --pan-max: ${panRMetrics.maxPan}; left: ${panRMetrics.pct}%;"></div>
                             </div>
-                            <span class="pan-val-label">${cfg.panR !== null && cfg.panR !== undefined ? cfg.panR : 32}</span>
+                            <span class="pan-val-label">${panRMetrics.clamped}</span>
                         </div>
                     </div>
                 ` : `
@@ -387,7 +430,7 @@ class ChannelStrip {
                         </div>
                         <div class="desk-pan-track">
                             <div class="desk-pan-center-line"></div>
-                            <div class="desk-pan-thumb" style="--pan-val: ${cfg.panL || 0};"></div>
+                            <div class="desk-pan-thumb ${panLMetrics.clamped === 0 ? 'pan-center' : ''}" style="--pan-val: ${panLMetrics.clamped}; --pan-max: ${panLMetrics.maxPan}; left: ${panLMetrics.pct}%;"></div>
                         </div>
                     </div>
                 `) : ''}
@@ -949,8 +992,7 @@ class ChannelStrip {
             }
         };
 
-        const isBus = this.config.type === 'bus' || this.config.type === 'bus_paired';
-        const maxPan = isBus ? 32 : 63;
+        const maxPan = this._getPanMax();
 
         const getValFromClientX = (clientX) => {
             const rect = trackEl.getBoundingClientRect();
@@ -1031,8 +1073,8 @@ class ChannelStrip {
             const dir = isHorizontal ? (e.deltaX > 0 ? 1 : -1) : (e.deltaY < 0 ? 1 : -1);
             const step = e.shiftKey ? 4 : 1; // Shift para incremento rápido
 
-            const defaultL = isBus ? -32 : -63;
-            const defaultR = isBus ? 32 : 63;
+            const defaultL = -maxPan;
+            const defaultR = maxPan;
             const cur = side === 'R' ? (this.config.panR !== null && this.config.panR !== undefined ? this.config.panR : defaultR)
                                      : (this.config.panL !== null && this.config.panL !== undefined ? this.config.panL : (side === 'L' ? defaultL : 0));
             const next = Math.max(-maxPan, Math.min(maxPan, cur + (dir * step)));
@@ -1048,15 +1090,13 @@ class ChannelStrip {
      * @param {boolean} [emit=false] se deve emitir evento pan_change (default: false para evitar loops de socket)
      */
     setPanValue(val, side = null, emit = false) {
-        const isBus = this.config.type === 'bus' || this.config.type === 'bus_paired';
-        const maxPan = isBus ? 32 : 63;
-        const clamped = Math.max(-maxPan, Math.min(maxPan, val));
         const root = this.element;
         if (!root) return;
 
-        const pct = ((clamped + maxPan) / (maxPan * 2)) * 100;
+        const { clamped, pct, maxPan } = this._getPanMetrics(val);
+        const isDual = this._isDualPan();
 
-        if (side === 'L' && this.config.isPaired) {
+        if (side === 'L' && isDual) {
             this.config.panL = clamped;
             const rowL = root.querySelector('.desk-dual-pan-container .desk-pan-row:first-child');
             if (rowL) {
@@ -1064,12 +1104,13 @@ class ChannelStrip {
                 if (thumb) {
                     thumb.style.left = `${pct}%`;
                     thumb.style.setProperty('--pan-val', clamped);
+                    thumb.style.setProperty('--pan-max', maxPan);
                 }
                 const label = rowL.querySelector('.pan-val-label');
                 if (label) label.innerText = clamped;
             }
             if (emit) this._emitEvent('pan_change', { panL: clamped, panR: this.config.panR, side: 'L' });
-        } else if (side === 'R' && this.config.isPaired) {
+        } else if (side === 'R' && isDual) {
             this.config.panR = clamped;
             const rowR = root.querySelector('.desk-dual-pan-container .desk-pan-row:last-child');
             if (rowR) {
@@ -1077,6 +1118,7 @@ class ChannelStrip {
                 if (thumb) {
                     thumb.style.left = `${pct}%`;
                     thumb.style.setProperty('--pan-val', clamped);
+                    thumb.style.setProperty('--pan-max', maxPan);
                 }
                 const label = rowR.querySelector('.pan-val-label');
                 if (label) label.innerText = clamped;
@@ -1088,6 +1130,7 @@ class ChannelStrip {
             if (singleThumb) {
                 singleThumb.style.left = `${pct}%`;
                 singleThumb.style.setProperty('--pan-val', clamped);
+                singleThumb.style.setProperty('--pan-max', maxPan);
                 if (clamped === 0) {
                     singleThumb.classList.add('pan-center');
                 } else {
