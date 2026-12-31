@@ -743,17 +743,24 @@ Exemplo de fluxo para rotear CH1 INSERT OUT (1F) para SLOT 1 (05 00 00) que ante
 | **Delay Time** | `kInputDelay/kInDelayTime` | `[127, 1, 33, 3]` | `7F 01 21 03` | Unsigned 28-bit em **samples @ 48 kHz** (`0.0` a `904.2 ms`, passo `0.1 ms`) | `0` (`0.0 ms`) |
 
 ### Conversão de Delay Time (`kInDelayTime` / `kOutDelayTime`)
-- A mesa armazena o tempo em **samples** (em 48 kHz: `1.0 ms = 48 samples`, `0.1 ms = 4.8 samples`):
-  - `raw = round(ms * 48)`
-  - `ms = raw / 48.0` (exibido com 1 casa decimal)
-- Exemplos confirmados no log do `monitor.js`:
+> **⚠️ PONTO DE ATENÇÃO — SAMPLE RATE ATIVO (`fs`):** A Yamaha 01V96 armazena o tempo de delay em **samples reais da frequência de amostragem ativa** (`44.1`, `48`, `88.2` ou `96 kHz`) — **não** em um divisor fixo de `48 kHz`!
+> - **Validado em hardware em 31/12/2026:** ao enviar `480` samples (`00 00 03 60`) com a mesa operando em **44.1 kHz** (`kSetupDIOParam/kDIOWcMaster` `[13, 3, 35, 0] = 0`), o display da 01V96 exibiu **`10.9 ms`** (`480 / 44.1 = 10.88 ms`), e não `10.0 ms` (`480 / 48.0 = 10.0 ms`).
+> - O backend (`server_rust`) já armazena corretamente o valor bruto em **samples** (independente de `fs`).
+> - **Ao implementar o frontend**, consultar/sincronizar o sample rate ativo via `kSetupDIOParam/kDIOWcMaster` (`F0 43 30 3E 0D 03 23 00 00 F7`) e calcular:
+>   - `raw = Math.round(ms * (fs_hz / 1000))`
+>   - `ms = raw / (fs_hz / 1000)` (exibido com 1 casa decimal)
+>   - Não fixar `48` no código da UI, senão os valores em `ms` ficam errados quando a mesa operar em `44.1`, `88.2` ou `96 kHz` (inclusive o teto exibido em `ms`).
+
+- Exemplo de referência em **48 kHz** (`1.0 ms = 48 samples`, `0.1 ms = 4.8 samples`):
   - `0.1 ms` → `00 00 00 05` (`5`)
   - `0.2 ms` → `00 00 00 0A` (`10`)
   - `0.3 ms` → `00 00 00 0E` (`14`)
   - `1.0 ms` → `00 00 00 30` (`48`)
   - `4.3 ms` → `00 00 01 4E` (`206`)
-  - Teto Input Delay: `904.2 ms` → `43402` samples
-  - Teto Output Delay: `606.3 ms` → `29102` samples
+  - Teto Input Delay: `904.2 ms` → `43402` samples (@ 48 kHz)
+  - Teto Output Delay: `606.3 ms` → `29102` samples (@ 48 kHz)
+- Exemplo confirmado em **44.1 kHz**:
+  - `480` samples (`00 00 03 60`) → **`10.9 ms`** no display da 01V96 (`480 / 44.1 = 10.88 ms`)
 - Exemplos confirmados para Mix e Feedback Gain (signed 28-bit):
   - Mix `+99%` → `00 00 00 63` (`99`) | Mix `-1%` → `7F 7F 7F 7F` (`-1`) | Mix `-100%` → `7F 7F 7F 1C` (`-100`)
   - Feedback Gain `-39%` → `7F 7F 7F 59` (`-39`) | Feedback Gain `+99%` → `00 00 00 63` (`99`) | `0%` → `00 00 00 00` (`0`)
@@ -769,7 +776,7 @@ Exemplo de fluxo para rotear CH1 INSERT OUT (1F) para SLOT 1 (05 00 00) que ante
 - **Escala:** idêntica ao Input Delay (unsigned 28-bit em **samples @ 48 kHz**), com teto de **`606.3 ms`** (`29102` samples). Não possuem `Mix` nem `Feedback Gain`.
 - **Pareamento / Estéreo:**
   - **AUX / BUS pareados:** `Delay Time` (`msec`) é **compartilhado** entre o par; `ON/OFF` é **individual**.
-  - **MASTER LR (`0x53`):** `Delay Time` é **compartilhado** (a mesa dispara `chIdx = 0x00` e `chIdx = 0x01` juntos ao mover L ou R); `ON/OFF` é **individual** (`chIdx = 0x00` para Master L, `chIdx = 0x01` para Master R).
+  - **MASTER LR (`0x53`):** `Delay Time` é **compartilhado** — **validado em hardware ao vivo (31/12/2026)**: enviar **apenas `chIdx = 0x00`** (`7F 01 53 01 00 ...`) move **L e R juntos** internamente na 01V96 (não é necessário enviar `chIdx = 0x01`). `ON/OFF` continua **individual** (`chIdx = 0x00` para Master L, `chIdx = 0x01` para Master R).
 
 | Canal | Parâmetro | Chave (`dictionary.json`) | Endereço (Dec) | Endereço (Hex) | `chIdx` | Teto / Escala |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -787,7 +794,7 @@ Exemplo de fluxo para rotear CH1 INSERT OUT (1F) para SLOT 1 (05 00 00) que ante
   - `Converter::On` para `*Delay/*DelayOn`
   - `Converter::Signed` (28 bits completos) para `kInDelayMix`, `kInDelayFBGain`, `kInDelayTime` e `*Delay/kOutDelayTime`
 - No parser (`protocol::parse_message`), `delay::parse_delay_message` trata `section == 127, group == 1, data_bytes.len() == 4` para os elementos `33` (`0x21` Input), `61` (`0x3D` AUX), `47` (`0x2F` BUS) e `83` (`0x53` Stereo/Master).
-- No Master (`kStereoDelay/*`): `ch = 0` (ou global `52`) controla Master L (`on`) e `ch = 1` controla Master R (`onR`); alterações de `kOutDelayTime` atualizam L e R juntos.
+- No Master (`kStereoDelay/*`): `ch = 0` (ou global `52`) controla Master L (`on`) e `ch = 1` controla Master R (`onR`); para `kStereoDelay/kOutDelayTime`, `canonical_channel` normaliza `0`, `1` e `52` para `0` e o servidor envia **1 único pacote SysEx** (`ch = 0`), pois a 01V96 espelha L+R internamente.
 
 ### Contrato Socket.IO de Delay (Backend ↔ Frontend)
 
@@ -816,11 +823,12 @@ Exemplo de fluxo para rotear CH1 INSERT OUT (1F) para SLOT 1 (05 00 00) que ante
 | `kBusDelay/kOutDelayOn` | `44..=51` | `0..=7` | `0` (OFF) / `1` (ON) | `0` |
 | `kBusDelay/kOutDelayTime` | `44..=51` | `0..=7` | `0..=29102` samples (`0.0..=606.3 ms`) | `0` |
 | `kStereoDelay/kOutDelayOn` | `0` (L) / `1` (R) | `52` → `0` | `0` (OFF) / `1` (ON) | `0` |
-| `kStereoDelay/kOutDelayTime` | `0` (L) / `1` (R) | `52` → `0` | `0..=29102` samples (`0.0..=606.3 ms`) | `0` |
+| `kStereoDelay/kOutDelayTime` | `0` (L+R) | `1`, `52` → `0` | `0..=29102` samples (`0.0..=606.3 ms` @ 48 kHz) | `0` |
 
-- **Conversão no frontend (@ 48 kHz):** enviar `Math.round(ms * 48)` (limitado ao teto); exibir `(raw / 48).toFixed(1)`.
-- **Normalização e dedupe:** `execute_control_command` e `dedupe_batch_items` normalizam aliases para o canal canônico, garantindo o mesmo `channel` na escrita web, no parceiro pareado e no eco da mesa.
+- **Conversão no frontend (dinâmica conforme `fs`!):** usar o `fs` ativo da mesa (`kSetupDIOParam/kDIOWcMaster` — ex.: `44100` ou `48000` Hz): enviar `Math.round(ms * (fs_hz / 1000))` (limitado ao teto); exibir `(raw / (fs_hz / 1000)).toFixed(1)`. Ver alerta na seção *Conversão de Delay Time* acima.
+- **Normalização e dedupe:** `execute_control_command` e `dedupe_batch_items` normalizam aliases para o canal canônico, garantindo o mesmo `channel` na escrita web, no parceiro pareado e no eco da mesa (inclusive `kStereoDelay/kOutDelayTime`, que sempre normaliza para `0` e envia 1 pacote só).
 - **Pareamento:** alterar `*DelayTime` em CH/AUX/BUS pareado atualiza e emite `update` para o parceiro (1 único SysEx); `On`/`Mix`/`FBGain` são individuais. Ao alterar o estado de pair (`pairChannel` ou físico após sync), o servidor re-lê o Delay dos dois canais em **Q1**.
 - **Checklist ao implementar o frontend:**
   1. Incluir `kInDelayTime` e `kOutDelayTime` em `TOGGLE_MARKERS` de `control_outbox.js` (`public_new` e `public`).
   2. Atualizar `channelStates[i].delay`, `mixesState[i].delay`, `busesState[i].delay` e `masterState.delay` no handler de `update` para evitar rebuild desnecessário em `buildStructuralSignature`.
+  3. **Sample rate (`fs`):** sincronizar/ler `kSetupDIOParam/kDIOWcMaster` (`[13, 3, 35, 0]`) para não exibir `ms` errado em mesas operando em `44.1` / `88.2` / `96 kHz` (em `44.1 kHz`, `480` samples = `10.9 ms`, não `10.0 ms`).

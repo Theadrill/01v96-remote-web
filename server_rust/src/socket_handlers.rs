@@ -3175,13 +3175,7 @@ async fn apply_control_step(
         }
     };
     let conv = control_converter(msg_type);
-    if msg_type == crate::midi::delay::CMD_STEREO_TIME {
-        for lr in [0u8, 1u8] {
-            if let Some(sysex) = crate::midi::protocol::build_change(msg_type, lr, value, conv) {
-                scheduler.enqueue(sysex, 0).await;
-            }
-        }
-    } else if let Some(sysex) =
+    if let Some(sysex) =
         crate::midi::protocol::build_change(msg_type, channel as u8, value, conv)
     {
         scheduler.enqueue(sysex, 0).await;
@@ -3803,7 +3797,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_stereo_delay_control_step_enqueues_lr_time_and_individual_on() {
+    async fn test_stereo_delay_control_step_enqueues_single_time_and_individual_on() {
         use crate::midi::delay::{CMD_STEREO_ON, CMD_STEREO_TIME};
 
         let state = Arc::new(RwLock::new(GlobalState::new()));
@@ -3812,19 +3806,15 @@ mod tests {
         let sync_counter = Arc::new(crate::midi::SyncCounter::new());
         let scheduler = Arc::new(MidiScheduler::new(10, output, sync_counter));
 
-        // Master Time envia L (ch=0) e R (ch=1) em Q0
+        // Master Time envia apenas ch=0 em Q0 (a 01V96 espelha L+R internamente)
         let partner = apply_control_step(&state, &scheduler, CMD_STEREO_TIME, 0, 614.0).await;
         assert_eq!(partner, None);
         {
             let st = scheduler.state.lock().await;
-            assert_eq!(st.q0.len(), 2);
+            assert_eq!(st.q0.len(), 1);
             assert_eq!(
                 st.q0[0],
                 vec![0xF0, 0x43, 0x10, 0x3E, 0x7F, 0x01, 0x53, 0x01, 0x00, 0x00, 0x00, 0x04, 0x66, 0xF7]
-            );
-            assert_eq!(
-                st.q0[1],
-                vec![0xF0, 0x43, 0x10, 0x3E, 0x7F, 0x01, 0x53, 0x01, 0x01, 0x00, 0x00, 0x04, 0x66, 0xF7]
             );
         }
 
@@ -3832,9 +3822,9 @@ mod tests {
         apply_control_step(&state, &scheduler, CMD_STEREO_ON, 1, 1.0).await;
         {
             let st = scheduler.state.lock().await;
-            assert_eq!(st.q0.len(), 3);
+            assert_eq!(st.q0.len(), 2);
             assert_eq!(
-                st.q0[2],
+                st.q0[1],
                 vec![0xF0, 0x43, 0x10, 0x3E, 0x7F, 0x01, 0x53, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0xF7]
             );
         }
@@ -3846,18 +3836,21 @@ mod tests {
 
     #[test]
     fn test_dedupe_batch_items_unifies_delay_channel_aliases() {
-        use crate::midi::delay::{CMD_AUX_TIME, CMD_STEREO_ON};
+        use crate::midi::delay::{CMD_AUX_TIME, CMD_STEREO_ON, CMD_STEREO_TIME};
 
         let items = vec![
             serde_json::json!({ "kind": "control", "type": CMD_AUX_TIME, "channel": 0, "value": 10.0 }),
             serde_json::json!({ "kind": "control", "type": CMD_AUX_TIME, "channel": 36, "value": 48.0 }),
             serde_json::json!({ "kind": "control", "type": CMD_STEREO_ON, "channel": 52, "value": 0.0 }),
             serde_json::json!({ "kind": "control", "type": CMD_STEREO_ON, "channel": 0, "value": 1.0 }),
+            serde_json::json!({ "kind": "control", "type": CMD_STEREO_TIME, "channel": 1, "value": 120.0 }),
+            serde_json::json!({ "kind": "control", "type": CMD_STEREO_TIME, "channel": 52, "value": 480.0 }),
         ];
 
         let deduped = dedupe_batch_items(items);
-        assert_eq!(deduped.len(), 2);
+        assert_eq!(deduped.len(), 3);
         assert_eq!(deduped[0]["value"], 48.0);
         assert_eq!(deduped[1]["value"], 1.0);
+        assert_eq!(deduped[2]["value"], 480.0);
     }
 }

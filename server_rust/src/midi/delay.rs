@@ -90,13 +90,14 @@ pub fn is_valid_channel_for(msg_type: &str, channel: usize) -> bool {
     }
 }
 
-/// Normaliza aliases aceitos (`0..=7` em AUX/BUS, `52` em Master L) para o mesmo
-/// ID canônico emitido pelo parser físico (`36..=43`, `44..=51`, `0`/`1`).
+/// Normaliza aliases aceitos (`0..=7` em AUX/BUS, `52` em Master L e `1`/`52` em Master Time)
+/// para o mesmo ID canônico emitido pelo parser físico (`36..=43`, `44..=51`, `0`/`1`).
 pub fn canonical_channel(msg_type: &str, channel: usize) -> usize {
     match msg_type {
         CMD_AUX_ON | CMD_AUX_TIME if channel <= 7 => 36 + channel,
         CMD_BUS_ON | CMD_BUS_TIME if channel <= 7 => 44 + channel,
-        CMD_STEREO_ON | CMD_STEREO_TIME if channel == 52 => 0,
+        CMD_STEREO_ON if channel == 52 => 0,
+        CMD_STEREO_TIME => 0,
         _ => channel,
     }
 }
@@ -696,6 +697,9 @@ mod tests {
         assert_eq!(canonical_channel(CMD_STEREO_ON, 52), 0);
         assert_eq!(canonical_channel(CMD_STEREO_ON, 0), 0);
         assert_eq!(canonical_channel(CMD_STEREO_ON, 1), 1);
+        assert_eq!(canonical_channel(CMD_STEREO_TIME, 0), 0);
+        assert_eq!(canonical_channel(CMD_STEREO_TIME, 1), 0);
+        assert_eq!(canonical_channel(CMD_STEREO_TIME, 52), 0);
         assert_eq!(canonical_channel(CMD_TIME, 5), 5);
 
         // Requests de releitura ao parear/desparear
