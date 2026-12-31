@@ -662,6 +662,7 @@ pub fn register_handlers(
         let scheduler_pair = scheduler_socket.clone();
         let state_pair = global_state_socket.clone();
         let io_pair = io.clone();
+        let sync_mgr_pair = sync_manager_socket.clone();
         socket.on(
             "pairChannel",
             move |socket: SocketRef, data: Data<serde_json::Value>| async move {
@@ -735,6 +736,14 @@ pub fn register_handlers(
                     // Também emite pelo io global para clientes que possam não estar no mesmo namespace
                     let _ = io_pair.emit("update", &update_a).await;
                     let _ = io_pair.emit("update", &update_b).await;
+
+                    if !sync_mgr_pair.is_syncing() {
+                        let delay_reqs =
+                            crate::midi::delay::build_pair_requests("kInputPair/kPair", ch_a);
+                        if !delay_reqs.is_empty() {
+                            scheduler_pair.enqueue_batch(delay_reqs, 1).await;
+                        }
+                    }
                 }
             },
         );
@@ -3103,11 +3112,16 @@ fn batch_item_key(item: &serde_json::Value) -> String {
         .and_then(|v| v.as_str())
         .unwrap_or("control");
     match kind {
-        "control" => format!(
-            "control:{}:{}",
-            item.get("type").and_then(|v| v.as_str()).unwrap_or(""),
-            item.get("channel").and_then(|v| v.as_u64()).unwrap_or(0)
-        ),
+        "control" => {
+            let msg_type = item.get("type").and_then(|v| v.as_str()).unwrap_or("");
+            let raw_ch = item.get("channel").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+            let ch = if crate::midi::delay::is_delay(msg_type) {
+                crate::midi::delay::canonical_channel(msg_type, raw_ch)
+            } else {
+                raw_ch
+            };
+            format!("control:{}:{}", msg_type, ch)
+        }
         "setPan" => format!(
             "setPan:{}",
             item.get("channel")
@@ -3828,5 +3842,22 @@ mod tests {
         assert!(!g.master.delay.on);
         assert!(g.master.delay.on_r);
         assert_eq!(g.master.delay.time, 614.0);
+    }
+
+    #[test]
+    fn test_dedupe_batch_items_unifies_delay_channel_aliases() {
+        use crate::midi::delay::{CMD_AUX_TIME, CMD_STEREO_ON};
+
+        let items = vec![
+            serde_json::json!({ "kind": "control", "type": CMD_AUX_TIME, "channel": 0, "value": 10.0 }),
+            serde_json::json!({ "kind": "control", "type": CMD_AUX_TIME, "channel": 36, "value": 48.0 }),
+            serde_json::json!({ "kind": "control", "type": CMD_STEREO_ON, "channel": 52, "value": 0.0 }),
+            serde_json::json!({ "kind": "control", "type": CMD_STEREO_ON, "channel": 0, "value": 1.0 }),
+        ];
+
+        let deduped = dedupe_batch_items(items);
+        assert_eq!(deduped.len(), 2);
+        assert_eq!(deduped[0]["value"], 48.0);
+        assert_eq!(deduped[1]["value"], 1.0);
     }
 }

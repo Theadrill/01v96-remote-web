@@ -782,8 +782,45 @@ Exemplo de fluxo para rotear CH1 INSERT OUT (1F) para SLOT 1 (05 00 00) que ante
 
 ### Nota de Implementação (`server_rust`)
 - Em `server_rust/src/midi/protocol.rs`, `Converter::Fader` mascara apenas 10 bits (`0..1023`), portanto **não** deve ser usado para `kInDelayTime` nem `kOutDelayTime`.
+- No protocolo da mesa, `kInDelayTime` e `kOutDelayTime` são valores **unsigned 28-bit**, mas o backend usa `Converter::Signed` (28 bits completos) — para valores não negativos (`0..=43402`) a codificação em bytes é idêntica.
 - Usar via `server_rust/src/midi/delay.rs` (fonte única de verdade):
   - `Converter::On` para `*Delay/*DelayOn`
   - `Converter::Signed` (28 bits completos) para `kInDelayMix`, `kInDelayFBGain`, `kInDelayTime` e `*Delay/kOutDelayTime`
 - No parser (`protocol::parse_message`), `delay::parse_delay_message` trata `section == 127, group == 1, data_bytes.len() == 4` para os elementos `33` (`0x21` Input), `61` (`0x3D` AUX), `47` (`0x2F` BUS) e `83` (`0x53` Stereo/Master).
 - No Master (`kStereoDelay/*`): `ch = 0` (ou global `52`) controla Master L (`on`) e `ch = 1` controla Master R (`onR`); alterações de `kOutDelayTime` atualizam L e R juntos.
+
+### Contrato Socket.IO de Delay (Backend ↔ Frontend)
+
+#### 1. Formato no evento `sync`
+- **Inputs (`channels["0".."31"].delay`):** `{ on: bool, mix: number, fbGain: number, time: number }` (ST IN `32..39` não têm delay na 01V96).
+- **AUX (`mixes["0".."7"].delay`):** `{ on: bool, time: number }`.
+- **BUS (`buses["0".."7"].delay`):** `{ on: bool, time: number }`.
+- **Master (`master.delay`):** `{ on: bool, onR: bool, time: number }` (`on` = L, `onR` = R, `time` compartilhado).
+
+#### 2. Leitura sob demanda (`requestDelay` → `delayState`)
+- **Emitir (`requestDelay`):** `{ channel: number | "master", refresh?: boolean }`
+  - Canais aceitos: `0..=31` (CH 1–32), `36..=43` (AUX 1–8), `44..=51` (BUS 1–8), `52` ou `"master"` (Master LR).
+  - ST IN (`60..=67`) e IDs inválidos são ignorados.
+  - Quando `refresh: true` e o servidor não está em sync, enfileira releitura em **Q1**.
+- **Resposta (`delayState`):** `{ channel: number, delay: DelayState | OutputDelayState | MasterDelayState }` (`channel = 52` para Master).
+
+#### 3. Escrita (`control` / `controlBatch`) e eventos `update`
+| `type` | Canal canônico | Aliases aceitos | Faixa / Unidade | Default |
+| :--- | :--- | :--- | :--- | :--- |
+| `kInputDelay/kInDelayOn` | `0..=31` | — | `0` (OFF) / `1` (ON) | `0` |
+| `kInputDelay/kInDelayMix` | `0..=31` | — | `-100..=100` (`%`) | `0` |
+| `kInputDelay/kInDelayFBGain` | `0..=31` | — | `-99..=99` (`%`) | `0` |
+| `kInputDelay/kInDelayTime` | `0..=31` | — | `0..=43402` samples (`0.0..=904.2 ms`) | `0` |
+| `kAUXDelay/kOutDelayOn` | `36..=43` | `0..=7` | `0` (OFF) / `1` (ON) | `0` |
+| `kAUXDelay/kOutDelayTime` | `36..=43` | `0..=7` | `0..=29102` samples (`0.0..=606.3 ms`) | `0` |
+| `kBusDelay/kOutDelayOn` | `44..=51` | `0..=7` | `0` (OFF) / `1` (ON) | `0` |
+| `kBusDelay/kOutDelayTime` | `44..=51` | `0..=7` | `0..=29102` samples (`0.0..=606.3 ms`) | `0` |
+| `kStereoDelay/kOutDelayOn` | `0` (L) / `1` (R) | `52` → `0` | `0` (OFF) / `1` (ON) | `0` |
+| `kStereoDelay/kOutDelayTime` | `0` (L) / `1` (R) | `52` → `0` | `0..=29102` samples (`0.0..=606.3 ms`) | `0` |
+
+- **Conversão no frontend (@ 48 kHz):** enviar `Math.round(ms * 48)` (limitado ao teto); exibir `(raw / 48).toFixed(1)`.
+- **Normalização e dedupe:** `execute_control_command` e `dedupe_batch_items` normalizam aliases para o canal canônico, garantindo o mesmo `channel` na escrita web, no parceiro pareado e no eco da mesa.
+- **Pareamento:** alterar `*DelayTime` em CH/AUX/BUS pareado atualiza e emite `update` para o parceiro (1 único SysEx); `On`/`Mix`/`FBGain` são individuais. Ao alterar o estado de pair (`pairChannel` ou físico após sync), o servidor re-lê o Delay dos dois canais em **Q1**.
+- **Checklist ao implementar o frontend:**
+  1. Incluir `kInDelayTime` e `kOutDelayTime` em `TOGGLE_MARKERS` de `control_outbox.js` (`public_new` e `public`).
+  2. Atualizar `channelStates[i].delay`, `mixesState[i].delay`, `busesState[i].delay` e `masterState.delay` no handler de `update` para evitar rebuild desnecessário em `buildStructuralSignature`.

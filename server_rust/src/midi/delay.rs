@@ -271,6 +271,31 @@ pub fn build_master_requests() -> Vec<Vec<u8>> {
     .collect()
 }
 
+/// Monta os requests SysEx de Delay para os dois canais de um par recém-alterado.
+/// Aceita `kInputPair/kPair` (`0..=31`), `kAUXPair/kPair` (`0..=7`) e `kBusPair/kPair` (`0..=7`).
+pub fn build_pair_requests(pair_msg_type: &str, channel: u8) -> Vec<Vec<u8>> {
+    let ch_a = channel & !1;
+    let ch_b = ch_a.saturating_add(1);
+    match pair_msg_type {
+        "kInputPair/kPair" if ch_b <= MAX_INPUT_DELAY_CHANNEL as u8 => {
+            let mut reqs = build_channel_requests(ch_a);
+            reqs.extend(build_channel_requests(ch_b));
+            reqs
+        }
+        "kAUXPair/kPair" if ch_b <= 7 => {
+            let mut reqs = build_aux_requests(ch_a);
+            reqs.extend(build_aux_requests(ch_b));
+            reqs
+        }
+        "kBusPair/kPair" if ch_b <= 7 => {
+            let mut reqs = build_bus_requests(ch_a);
+            reqs.extend(build_bus_requests(ch_b));
+            reqs
+        }
+        _ => Vec::new(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -672,5 +697,15 @@ mod tests {
         assert_eq!(canonical_channel(CMD_STEREO_ON, 0), 0);
         assert_eq!(canonical_channel(CMD_STEREO_ON, 1), 1);
         assert_eq!(canonical_channel(CMD_TIME, 5), 5);
+
+        // Requests de releitura ao parear/desparear
+        assert_eq!(build_pair_requests("kInputPair/kPair", 1).len(), 8);
+        assert_eq!(build_pair_requests("kInputPair/kPair", 0), build_pair_requests("kInputPair/kPair", 1));
+        assert!(build_pair_requests("kInputPair/kPair", 32).is_empty());
+        assert_eq!(build_pair_requests("kAUXPair/kPair", 3).len(), 4);
+        assert!(build_pair_requests("kAUXPair/kPair", 8).is_empty());
+        assert_eq!(build_pair_requests("kBusPair/kPair", 6).len(), 4);
+        assert!(build_pair_requests("kBusPair/kPair", 8).is_empty());
+        assert!(build_pair_requests("kOther/kPair", 0).is_empty());
     }
 }

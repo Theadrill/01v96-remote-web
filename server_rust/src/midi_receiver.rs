@@ -104,6 +104,7 @@ pub fn start_rx_loop(
                 let mut should_broadcast_names = false;
                 let mut physical_ramp: Option<(RampKey, f64)> = None;
                 let mut paired_delay_emission: Option<serde_json::Value> = None;
+                let mut pair_delay_refresh: Vec<Vec<u8>> = Vec::new();
 
                 // Detect mixer notifications BEFORE the parser runs.
                 // The parser misclassifies FX output patch notifications (section=13, group=2,
@@ -302,6 +303,29 @@ pub fn start_rx_loop(
                             .and_then(|cs| serde_json::to_value(cs).ok());
                     } else if let Some(parsed) = crate::midi::protocol::parse_message(&packet) {
                         parsed_count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        let prev_pair_state = if conn_mgr_recv.is_fully_synced() {
+                            match &parsed {
+                                crate::midi::protocol::ParsedMidi::ControlChange {
+                                    msg_type,
+                                    channel,
+                                    ..
+                                } => match msg_type.as_str() {
+                                    "kInputPair/kPair" if *channel <= 31 => {
+                                        state.channels.get(channel).map(|c| c.paired)
+                                    }
+                                    "kAUXPair/kPair" if *channel <= 7 => {
+                                        state.mixes.get(channel).map(|m| m.paired)
+                                    }
+                                    "kBusPair/kPair" if *channel <= 7 => {
+                                        state.buses.get(channel).map(|b| b.paired)
+                                    }
+                                    _ => None,
+                                },
+                                _ => None,
+                            }
+                        } else {
+                            None
+                        };
                         state.apply_midi(&parsed);
 
                         match parsed {
@@ -416,6 +440,15 @@ pub fn start_rx_loop(
                                         "channel": partner,
                                         "value": value
                                     }));
+                                }
+                                // Re-lê Delay do par quando o estado de pair muda fisicamente.
+                                if let Some(was_paired) = prev_pair_state
+                                    && was_paired != (value > 0.0)
+                                {
+                                    pair_delay_refresh = crate::midi::delay::build_pair_requests(
+                                        &msg_type,
+                                        channel as u8,
+                                    );
                                 }
                                 // Fase 2: distingue eco da própria rampa de toque físico.
                                 if !is_discrete(&msg_type) {
@@ -586,6 +619,9 @@ pub fn start_rx_loop(
                 }
                 if let Some(v) = paired_delay_emission {
                     let _ = io_clone.emit("update", &v).await;
+                }
+                if !pair_delay_refresh.is_empty() {
+                    scheduler.enqueue_batch(pair_delay_refresh, 1).await;
                 }
                 if let Some(buf) = meter_emission {
                     static METER_COUNT: std::sync::atomic::AtomicUsize =
