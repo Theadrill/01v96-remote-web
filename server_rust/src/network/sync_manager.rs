@@ -626,6 +626,7 @@ fn queue_all_params_inner(
             push_req(&mut requests, "kAUXPair/kPair", i);
         }
         push_req(&mut requests, "kAUXType/kAUXTypeIndex", i);
+        requests.extend(midi::delay::build_aux_requests(i));
         push_req(&mut requests, "kBusFader/kFader", i);
         push_req(&mut requests, "kBusChannelOn/kChannelOn", i);
         push_req(&mut requests, "kSetupSoloChOn/kSoloChOn", 48 + i);
@@ -656,6 +657,7 @@ fn queue_all_params_inner(
         push_req(&mut requests, "kBusInsert/kInsertLocInsert", i);
         push_req(&mut requests, "kBusToStereo/kBusToStereoOn", i);
         push_req(&mut requests, "kBusInsertInput/kBusInsertIn", i);
+        requests.extend(midi::delay::build_bus_requests(i));
     }
 
     push_req(&mut requests, "kStereoFader/kFader", 0);
@@ -680,6 +682,7 @@ fn queue_all_params_inner(
     ] {
         push_req(&mut requests, &format!("kStereoComp/{}", p), 0);
     }
+    requests.extend(midi::delay::build_master_requests());
 
     // Output Patches
     for i in 0..4u8 {

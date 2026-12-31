@@ -791,20 +791,29 @@ pub fn register_handlers(
         socket.on(
             "requestDelay",
             move |socket: SocketRef, data: Data<serde_json::Value>| async move {
-                let Some(ch) = resolve_input_delay_channel(data.get("channel")) else {
+                let Some(target) = resolve_delay_target(data.get("channel")) else {
                     return;
                 };
 
                 {
                     let state = state_delay.read().await;
-                    if let Some(cs) = state.channels.get(&ch) {
-                        let _ = socket.emit(
-                            "delayState",
-                            &serde_json::json!({
-                                "channel": ch,
-                                "delay": cs.delay
-                            }),
-                        );
+                    let payload = match target {
+                        DelayTarget::Input(ch) => state.channels.get(&ch).map(|cs| {
+                            serde_json::json!({ "channel": ch, "delay": cs.delay })
+                        }),
+                        DelayTarget::Aux(idx) => state.mixes.get(&idx).map(|m| {
+                            serde_json::json!({ "channel": 36 + idx, "delay": m.delay })
+                        }),
+                        DelayTarget::Bus(idx) => state.buses.get(&idx).map(|b| {
+                            serde_json::json!({ "channel": 44 + idx, "delay": b.delay })
+                        }),
+                        DelayTarget::Master => Some(serde_json::json!({
+                            "channel": 52,
+                            "delay": state.master.delay
+                        })),
+                    };
+                    if let Some(p) = payload {
+                        let _ = socket.emit("delayState", &p);
                     }
                 }
 
@@ -813,7 +822,18 @@ pub fn register_handlers(
                     .and_then(|v| v.as_bool())
                     .unwrap_or(false);
                 if refresh && !sync_mgr_delay.is_syncing() {
-                    let reqs = crate::midi::delay::build_channel_requests(ch as u8);
+                    let reqs = match target {
+                        DelayTarget::Input(ch) => {
+                            crate::midi::delay::build_channel_requests(ch as u8)
+                        }
+                        DelayTarget::Aux(idx) => {
+                            crate::midi::delay::build_aux_requests(idx as u8)
+                        }
+                        DelayTarget::Bus(idx) => {
+                            crate::midi::delay::build_bus_requests(idx as u8)
+                        }
+                        DelayTarget::Master => crate::midi::delay::build_master_requests(),
+                    };
                     if !reqs.is_empty() {
                         scheduler_delay.enqueue_batch(reqs, 1).await;
                     }
@@ -3134,27 +3154,22 @@ async fn apply_control_step(
             channel,
             value,
         });
-        if msg_type == crate::midi::delay::CMD_TIME {
-            if let Some(partner) = st.paired_input_partner(channel) {
-                if let Some(p) = st.channels.get_mut(&partner) {
-                    p.delay.time = value;
-                    Some(partner)
-                } else {
-                    None
-                }
-            } else {
-                None
-            }
+        if crate::midi::delay::is_delay_time(msg_type) {
+            st.mirror_paired_delay_time(msg_type, channel, value, false)
         } else {
             None
         }
     };
-    if let Some(sysex) = crate::midi::protocol::build_change(
-        msg_type,
-        channel as u8,
-        value,
-        control_converter(msg_type),
-    ) {
+    let conv = control_converter(msg_type);
+    if msg_type == crate::midi::delay::CMD_STEREO_TIME {
+        for lr in [0u8, 1u8] {
+            if let Some(sysex) = crate::midi::protocol::build_change(msg_type, lr, value, conv) {
+                scheduler.enqueue(sysex, 0).await;
+            }
+        }
+    } else if let Some(sysex) =
+        crate::midi::protocol::build_change(msg_type, channel as u8, value, conv)
+    {
         scheduler.enqueue(sysex, 0).await;
     }
     mirrored_partner
@@ -3228,8 +3243,8 @@ async fn execute_control_command(
     value: f64,
     smooth: bool,
 ) {
-    if crate::midi::delay::is_input_delay(msg_type)
-        && !crate::midi::delay::is_valid_channel(channel)
+    if crate::midi::delay::is_delay(msg_type)
+        && !crate::midi::delay::is_valid_channel_for(msg_type, channel)
     {
         return;
     }
@@ -3572,10 +3587,28 @@ fn build_gr_meter_requests(ch_val: Option<&serde_json::Value>) -> Vec<Vec<u8>> {
     }
 }
 
-fn resolve_input_delay_channel(value: Option<&serde_json::Value>) -> Option<usize> {
-    let ch = usize::try_from(value?.as_u64()?).ok()?;
-    if crate::midi::delay::is_valid_channel(ch) {
-        Some(ch)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DelayTarget {
+    Input(usize),
+    Aux(usize),
+    Bus(usize),
+    Master,
+}
+
+fn resolve_delay_target(value: Option<&serde_json::Value>) -> Option<DelayTarget> {
+    let val = value?;
+    if val.as_str() == Some("master") {
+        return Some(DelayTarget::Master);
+    }
+    let ch = usize::try_from(val.as_u64()?).ok()?;
+    if ch <= 31 {
+        Some(DelayTarget::Input(ch))
+    } else if (36..=43).contains(&ch) {
+        Some(DelayTarget::Aux(ch - 36))
+    } else if (44..=51).contains(&ch) {
+        Some(DelayTarget::Bus(ch - 44))
+    } else if ch == 52 {
+        Some(DelayTarget::Master)
     } else {
         None
     }
@@ -3668,24 +3701,60 @@ mod tests {
 
     #[test]
     fn test_input_delay_control_converter_and_channel_resolution() {
-        use crate::midi::delay::{CMD_FB_GAIN, CMD_MIX, CMD_ON, CMD_TIME};
+        use crate::midi::delay::{
+            CMD_AUX_ON, CMD_AUX_TIME, CMD_BUS_ON, CMD_BUS_TIME, CMD_FB_GAIN, CMD_MIX, CMD_ON,
+            CMD_STEREO_ON, CMD_STEREO_TIME, CMD_TIME,
+        };
         use crate::midi::protocol::Converter;
 
         assert_eq!(control_converter(CMD_ON), Converter::On);
+        assert_eq!(control_converter(CMD_AUX_ON), Converter::On);
+        assert_eq!(control_converter(CMD_BUS_ON), Converter::On);
+        assert_eq!(control_converter(CMD_STEREO_ON), Converter::On);
         assert_eq!(control_converter(CMD_MIX), Converter::Signed);
         assert_eq!(control_converter(CMD_FB_GAIN), Converter::Signed);
         assert_eq!(control_converter(CMD_TIME), Converter::Signed);
+        assert_eq!(control_converter(CMD_AUX_TIME), Converter::Signed);
+        assert_eq!(control_converter(CMD_BUS_TIME), Converter::Signed);
+        assert_eq!(control_converter(CMD_STEREO_TIME), Converter::Signed);
 
-        assert_eq!(resolve_input_delay_channel(Some(&serde_json::json!(0))), Some(0));
-        assert_eq!(resolve_input_delay_channel(Some(&serde_json::json!(31))), Some(31));
-        assert_eq!(resolve_input_delay_channel(Some(&serde_json::json!(32))), None);
-        assert_eq!(resolve_input_delay_channel(Some(&serde_json::json!(36))), None);
-        assert_eq!(resolve_input_delay_channel(Some(&serde_json::json!(44))), None);
-        assert_eq!(resolve_input_delay_channel(Some(&serde_json::json!(52))), None);
-        assert_eq!(resolve_input_delay_channel(Some(&serde_json::json!(60))), None);
-        assert_eq!(resolve_input_delay_channel(Some(&serde_json::json!(67))), None);
-        assert_eq!(resolve_input_delay_channel(Some(&serde_json::json!("master"))), None);
-        assert_eq!(resolve_input_delay_channel(None), None);
+        assert_eq!(
+            resolve_delay_target(Some(&serde_json::json!(0))),
+            Some(DelayTarget::Input(0))
+        );
+        assert_eq!(
+            resolve_delay_target(Some(&serde_json::json!(31))),
+            Some(DelayTarget::Input(31))
+        );
+        assert_eq!(
+            resolve_delay_target(Some(&serde_json::json!(36))),
+            Some(DelayTarget::Aux(0))
+        );
+        assert_eq!(
+            resolve_delay_target(Some(&serde_json::json!(43))),
+            Some(DelayTarget::Aux(7))
+        );
+        assert_eq!(
+            resolve_delay_target(Some(&serde_json::json!(44))),
+            Some(DelayTarget::Bus(0))
+        );
+        assert_eq!(
+            resolve_delay_target(Some(&serde_json::json!(51))),
+            Some(DelayTarget::Bus(7))
+        );
+        assert_eq!(
+            resolve_delay_target(Some(&serde_json::json!(52))),
+            Some(DelayTarget::Master)
+        );
+        assert_eq!(
+            resolve_delay_target(Some(&serde_json::json!("master"))),
+            Some(DelayTarget::Master)
+        );
+        assert_eq!(resolve_delay_target(Some(&serde_json::json!(32))), None);
+        assert_eq!(resolve_delay_target(Some(&serde_json::json!(60))), None);
+        assert_eq!(resolve_delay_target(Some(&serde_json::json!(67))), None);
+        assert_eq!(resolve_delay_target(Some(&serde_json::json!("invalid"))), None);
+        assert_eq!(resolve_delay_target(None), None);
     }
 
     #[tokio::test]
@@ -3695,16 +3764,22 @@ mod tests {
         let sync_counter = Arc::new(crate::midi::SyncCounter::new());
         let scheduler = MidiScheduler::new(10, output, sync_counter);
 
-        let reqs = crate::midi::delay::build_channel_requests(0);
-        assert_eq!(reqs.len(), 4);
-        scheduler.enqueue_batch(reqs.clone(), 1).await;
+        let mut all = crate::midi::delay::build_channel_requests(0);
+        all.extend(crate::midi::delay::build_aux_requests(0));
+        all.extend(crate::midi::delay::build_bus_requests(7));
+        all.extend(crate::midi::delay::build_master_requests());
+        assert_eq!(all.len(), 11); // 4 input + 2 aux + 2 bus + 3 master
+
+        scheduler.enqueue_batch(all.clone(), 1).await;
 
         let st = scheduler.state.lock().await;
         assert!(st.q0.is_empty());
-        assert_eq!(st.q1.len(), 4);
-        assert_eq!(st.q1.iter().cloned().collect::<Vec<_>>(), reqs);
+        assert_eq!(st.q1.len(), 11);
+        assert_eq!(st.q1.iter().cloned().collect::<Vec<_>>(), all);
         drop(st);
 
         assert!(crate::midi::delay::build_channel_requests(60).is_empty());
+        assert!(crate::midi::delay::build_aux_requests(8).is_empty());
+        assert!(crate::midi::delay::build_bus_requests(8).is_empty());
     }
 }

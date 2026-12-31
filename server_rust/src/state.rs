@@ -58,9 +58,24 @@ pub struct InsertState {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct DelayState {
     pub on: bool,
+    #[serde(default)]
     pub mix: f64,
-    #[serde(rename = "fbGain")]
+    #[serde(rename = "fbGain", default)]
     pub fb_gain: f64,
+    pub time: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct OutputDelayState {
+    pub on: bool,
+    pub time: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct MasterDelayState {
+    pub on: bool,
+    #[serde(rename = "onR")]
+    pub on_r: bool,
     pub time: f64,
 }
 
@@ -165,6 +180,8 @@ pub struct MixBusState {
     pub global: u8,
     #[serde(rename = "auxSendPrePoint")]
     pub pre_point: u8,
+    #[serde(default)]
+    pub delay: OutputDelayState,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -181,6 +198,8 @@ pub struct MasterState {
     pub eq: EqState,
     #[serde(default)]
     pub insert: InsertState,
+    #[serde(default)]
+    pub delay: MasterDelayState,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -402,6 +421,7 @@ impl GlobalState {
                 mode: 1,
                 global: 1,
                 pre_point: 0,
+                delay: OutputDelayState::default(),
             };
             mixes.insert(i, mix_bus_state.clone());
             let mut bus_state = mix_bus_state.clone();
@@ -472,6 +492,7 @@ impl GlobalState {
                     patch_in: 0.0,
                     patch_in_r: 0.0,
                 },
+                delay: MasterDelayState::default(),
             },
             out_patches_omni: HashMap::new(),
             out_patches_adat: HashMap::new(),
@@ -995,6 +1016,41 @@ impl GlobalState {
                     && let Some(delay) = s.delay_mut()
                 {
                     apply_delay_fields(delay, mt, v, cv);
+                // --- Output Delay (AUX / BUS / Master) ---
+                } else if mt == crate::midi::delay::CMD_AUX_ON
+                    || mt == crate::midi::delay::CMD_AUX_TIME
+                {
+                    if crate::midi::delay::is_valid_channel_for(mt, *channel)
+                        && let Some(mix) = self.mixes.get_mut(&aux_local(*channel))
+                    {
+                        if mt == crate::midi::delay::CMD_AUX_ON {
+                            mix.delay.on = cv;
+                        } else {
+                            mix.delay.time = v;
+                        }
+                    }
+                } else if mt == crate::midi::delay::CMD_BUS_ON
+                    || mt == crate::midi::delay::CMD_BUS_TIME
+                {
+                    if crate::midi::delay::is_valid_channel_for(mt, *channel)
+                        && let Some(bus) = self.buses.get_mut(&bus_local(*channel))
+                    {
+                        if mt == crate::midi::delay::CMD_BUS_ON {
+                            bus.delay.on = cv;
+                        } else {
+                            bus.delay.time = v;
+                        }
+                    }
+                } else if mt == crate::midi::delay::CMD_STEREO_ON {
+                    if *channel == 1 {
+                        self.master.delay.on_r = cv;
+                    } else if *channel == 0 || *channel == 52 {
+                        self.master.delay.on = cv;
+                    }
+                } else if mt == crate::midi::delay::CMD_STEREO_TIME {
+                    if crate::midi::delay::is_valid_channel_for(mt, *channel) {
+                        self.master.delay.time = v;
+                    }
                 // --- Comp ---
                 } else if mt.contains("Comp/")
                     && let Some(s) = self.get_target_for_mt(mt, *channel)
@@ -1213,8 +1269,105 @@ impl GlobalState {
             let target = self.read_target_ref(mt, channel)?;
             return target.delay().and_then(|d| read_delay_value(d, mt));
         }
+        if mt == crate::midi::delay::CMD_AUX_ON || mt == crate::midi::delay::CMD_AUX_TIME {
+            if !crate::midi::delay::is_valid_channel_for(mt, channel) {
+                return None;
+            }
+            let mix = self.mixes.get(&aux_local(channel))?;
+            return Some(if mt == crate::midi::delay::CMD_AUX_ON {
+                if mix.delay.on { 1.0 } else { 0.0 }
+            } else {
+                mix.delay.time
+            });
+        }
+        if mt == crate::midi::delay::CMD_BUS_ON || mt == crate::midi::delay::CMD_BUS_TIME {
+            if !crate::midi::delay::is_valid_channel_for(mt, channel) {
+                return None;
+            }
+            let bus = self.buses.get(&bus_local(channel))?;
+            return Some(if mt == crate::midi::delay::CMD_BUS_ON {
+                if bus.delay.on { 1.0 } else { 0.0 }
+            } else {
+                bus.delay.time
+            });
+        }
+        if mt == crate::midi::delay::CMD_STEREO_ON {
+            return match channel {
+                1 => Some(if self.master.delay.on_r { 1.0 } else { 0.0 }),
+                0 | 52 => Some(if self.master.delay.on { 1.0 } else { 0.0 }),
+                _ => None,
+            };
+        }
+        if mt == crate::midi::delay::CMD_STEREO_TIME {
+            return if crate::midi::delay::is_valid_channel_for(mt, channel) {
+                Some(self.master.delay.time)
+            } else {
+                None
+            };
+        }
 
         None
+    }
+
+    /// Espelha `delay.time` no canal parceiro quando CH/AUX/BUS está pareado.
+    /// Retorna o ID global do parceiro atualizado (`0..=31`, `36..=43` ou `44..=51`).
+    pub fn mirror_paired_delay_time(
+        &mut self,
+        msg_type: &str,
+        channel: usize,
+        value: f64,
+        only_if_changed: bool,
+    ) -> Option<usize> {
+        match msg_type {
+            crate::midi::delay::CMD_TIME => {
+                let partner = self.paired_input_partner(channel)?;
+                let ch = self.channels.get_mut(&partner)?;
+                if only_if_changed && ch.delay.time == value {
+                    return None;
+                }
+                ch.delay.time = value;
+                Some(partner)
+            }
+            crate::midi::delay::CMD_AUX_TIME => {
+                if !crate::midi::delay::is_valid_channel_for(msg_type, channel) {
+                    return None;
+                }
+                let local = aux_local(channel);
+                let partner_local = {
+                    let src = self.mixes.get(&local)?;
+                    if !src.paired {
+                        return None;
+                    }
+                    src.paired_with.filter(|&p| p <= 7 && p != local)?
+                };
+                let dst = self.mixes.get_mut(&partner_local)?;
+                if only_if_changed && dst.delay.time == value {
+                    return None;
+                }
+                dst.delay.time = value;
+                Some(36 + partner_local)
+            }
+            crate::midi::delay::CMD_BUS_TIME => {
+                if !crate::midi::delay::is_valid_channel_for(msg_type, channel) {
+                    return None;
+                }
+                let local = bus_local(channel);
+                let partner_local = {
+                    let src = self.buses.get(&local)?;
+                    if !src.paired {
+                        return None;
+                    }
+                    src.paired_with.filter(|&p| p <= 7 && p != local)?
+                };
+                let dst = self.buses.get_mut(&partner_local)?;
+                if only_if_changed && dst.delay.time == value {
+                    return None;
+                }
+                dst.delay.time = value;
+                Some(44 + partner_local)
+            }
+            _ => None,
+        }
     }
 
     /// Retorna o canal parceiro (`0..=31`) quando o canal de entrada está pareado.
@@ -2043,5 +2196,111 @@ mod tests {
         assert_eq!(state.paired_input_partner(1), Some(0));
         assert_eq!(state.paired_input_partner(2), None);
         assert_eq!(state.paired_input_partner(60), None);
+    }
+
+    #[test]
+    fn test_output_delay_state_and_paired_mirroring() {
+        use crate::midi::delay::{
+            CMD_AUX_ON, CMD_AUX_TIME, CMD_BUS_ON, CMD_BUS_TIME, CMD_STEREO_ON, CMD_STEREO_TIME,
+            CMD_TIME,
+        };
+
+        let mut state = GlobalState::new();
+
+        // AUX 1 (global 36) & AUX 2 (global 37) pareados
+        state.apply_midi(&ParsedMidi::ControlChange {
+            msg_type: "kAUXPair/kPair".to_string(),
+            channel: 0,
+            value: 1.0,
+        });
+        state.apply_midi(&ParsedMidi::ControlChange {
+            msg_type: CMD_AUX_ON.to_string(),
+            channel: 36,
+            value: 1.0,
+        });
+        state.apply_midi(&ParsedMidi::ControlChange {
+            msg_type: CMD_AUX_TIME.to_string(),
+            channel: 36,
+            value: 557.0,
+        });
+        assert_eq!(state.get_control_value(CMD_AUX_ON, 36), Some(1.0));
+        assert_eq!(state.get_control_value(CMD_AUX_ON, 37), Some(0.0));
+        assert_eq!(
+            state.mirror_paired_delay_time(CMD_AUX_TIME, 36, 557.0, true),
+            Some(37)
+        );
+        assert_eq!(state.get_control_value(CMD_AUX_TIME, 37), Some(557.0));
+        assert_eq!(
+            state.mirror_paired_delay_time(CMD_AUX_TIME, 36, 557.0, true),
+            None
+        );
+
+        // BUS 7 (global 50) & BUS 8 (global 51) pareados
+        state.apply_midi(&ParsedMidi::ControlChange {
+            msg_type: "kBusPair/kPair".to_string(),
+            channel: 6,
+            value: 1.0,
+        });
+        state.apply_midi(&ParsedMidi::ControlChange {
+            msg_type: CMD_BUS_ON.to_string(),
+            channel: 51,
+            value: 1.0,
+        });
+        state.apply_midi(&ParsedMidi::ControlChange {
+            msg_type: CMD_BUS_TIME.to_string(),
+            channel: 51,
+            value: 48.0,
+        });
+        assert_eq!(state.get_control_value(CMD_BUS_ON, 51), Some(1.0));
+        assert_eq!(state.get_control_value(CMD_BUS_ON, 50), Some(0.0));
+        assert_eq!(
+            state.mirror_paired_delay_time(CMD_BUS_TIME, 51, 48.0, false),
+            Some(50)
+        );
+        assert_eq!(state.get_control_value(CMD_BUS_TIME, 50), Some(48.0));
+
+        // Master L (0 / 52) e R (1): On individual, Time compartilhado
+        state.apply_midi(&ParsedMidi::ControlChange {
+            msg_type: CMD_STEREO_ON.to_string(),
+            channel: 0,
+            value: 1.0,
+        });
+        state.apply_midi(&ParsedMidi::ControlChange {
+            msg_type: CMD_STEREO_ON.to_string(),
+            channel: 1,
+            value: 0.0,
+        });
+        state.apply_midi(&ParsedMidi::ControlChange {
+            msg_type: CMD_STEREO_TIME.to_string(),
+            channel: 0,
+            value: 614.0,
+        });
+        assert_eq!(state.get_control_value(CMD_STEREO_ON, 0), Some(1.0));
+        assert_eq!(state.get_control_value(CMD_STEREO_ON, 52), Some(1.0));
+        assert_eq!(state.get_control_value(CMD_STEREO_ON, 1), Some(0.0));
+        assert_eq!(state.get_control_value(CMD_STEREO_TIME, 0), Some(614.0));
+        assert_eq!(state.get_control_value(CMD_STEREO_TIME, 1), Some(614.0));
+        assert_eq!(state.get_control_value(CMD_STEREO_TIME, 52), Some(614.0));
+        let master_json = serde_json::to_value(&state.master).unwrap();
+        assert_eq!(master_json["delay"]["on"], true);
+        assert_eq!(master_json["delay"]["onR"], false);
+        assert_eq!(master_json["delay"]["time"], 614.0);
+
+        // Input pareado via helper unificado
+        state.apply_midi(&ParsedMidi::ControlChange {
+            msg_type: "kInputPair/kPair".to_string(),
+            channel: 0,
+            value: 1.0,
+        });
+        assert_eq!(
+            state.mirror_paired_delay_time(CMD_TIME, 0, 200.0, true),
+            Some(1)
+        );
+        assert_eq!(state.get_control_value(CMD_TIME, 1), Some(200.0));
+
+        // Canais inválidos retornam None
+        assert_eq!(state.get_control_value(CMD_AUX_TIME, 44), None);
+        assert_eq!(state.get_control_value(CMD_BUS_TIME, 36), None);
+        assert_eq!(state.get_control_value(CMD_STEREO_ON, 2), None);
     }
 }

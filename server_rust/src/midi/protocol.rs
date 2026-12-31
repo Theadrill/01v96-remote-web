@@ -758,8 +758,8 @@ pub fn parse_message(message: &[u8]) -> Option<ParsedMidi> {
             });
         }
 
-        // --- INPUT DELAY (element 33 / 0x21) ---
-        if let Some(delay_msg) = super::delay::parse_input_delay_message(
+        // --- DELAY (elements: 33=Input, 47=Bus, 61=AUX, 83=Stereo) ---
+        if let Some(delay_msg) = super::delay::parse_delay_message(
             section,
             group,
             element,

@@ -405,14 +405,12 @@ pub fn start_rx_loop(
                                         "value": value
                                     }),
                                 ));
-                                // Input Delay TIME é compartilhado em canais pareados (CH 1–32).
+                                // Delay TIME é compartilhado em canais/AUX/BUS pareados.
                                 if conn_mgr_recv.is_fully_synced()
-                                    && msg_type == crate::midi::delay::CMD_TIME
-                                    && let Some(partner) = state.paired_input_partner(channel)
-                                    && let Some(partner_ch) = state.channels.get_mut(&partner)
-                                    && partner_ch.delay.time != value
+                                    && crate::midi::delay::is_delay_time(&msg_type)
+                                    && let Some(partner) =
+                                        state.mirror_paired_delay_time(&msg_type, channel, value, true)
                                 {
-                                    partner_ch.delay.time = value;
                                     paired_delay_emission = Some(serde_json::json!({
                                         "type": msg_type,
                                         "channel": partner,

@@ -180,7 +180,7 @@ pub fn is_discrete(msg_type: &str) -> bool {
     if MARKERS.iter().any(|marker| msg_type.contains(marker)) {
         return true;
     }
-    if msg_type == crate::midi::delay::CMD_TIME {
+    if crate::midi::delay::is_delay_time(msg_type) {
         return true;
     }
     msg_type.starts_with("kInputBus/") || msg_type.ends_with("Pre")
@@ -573,6 +573,12 @@ mod tests {
             "kInputEQ/kEQHPFOn",
             crate::midi::delay::CMD_ON,
             crate::midi::delay::CMD_TIME,
+            crate::midi::delay::CMD_AUX_ON,
+            crate::midi::delay::CMD_AUX_TIME,
+            crate::midi::delay::CMD_BUS_ON,
+            crate::midi::delay::CMD_BUS_TIME,
+            crate::midi::delay::CMD_STEREO_ON,
+            crate::midi::delay::CMD_STEREO_TIME,
         ] {
             let scale = classify_control_scale(msg_type);
             assert_eq!(scale, ParamScale::Toggle, "{} deveria ser toggle", msg_type);
